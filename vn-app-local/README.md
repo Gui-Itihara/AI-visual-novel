@@ -59,6 +59,18 @@ python server.py
 
 Ele sobe em `http://localhost:5055` (mude com a variável `VOICE_PORT`).
 Sem ele o chat funciona, mas as respostas não são faladas.
+
+**Opcional — botão "Remover fundo"** (recorta a pessoa da imagem). Instale no
+mesmo ambiente do servidor e reinicie-o:
+
+```bash
+pip install -r requirements-bg.txt
+```
+
+Na primeira vez o modelo (~180 MB) é baixado automaticamente. Depois leva
+poucos segundos por imagem, só na CPU. Para trocar o modelo, defina
+`BG_MODEL` (ex.: `u2net_human_seg` é mais rápido, `isnet-anime` é melhor
+para desenhos).
 Para ver outras vozes em português: `edge-tts --list-voices` e edite
 `VOICE_MAP` em `voice-server/server.py`.
 
@@ -86,7 +98,18 @@ No editor, depois de enviar a imagem, arraste os **4 pontos** (centro de cada
 olho e cada canto da boca). A pré-visualização ao lado deixa testar as
 emoções e a fala antes de salvar.
 
-- **Boca**: abre conforme o volume da voz (sincronia em tempo real).
+- **Remover fundo**: botão ao lado de "Enviar imagem". Dá para desfazer
+  ("Restaurar original") enquanto o editor estiver aberto. As marcações do
+  rosto continuam valendo depois do recorte.
+- **Tamanho dos olhos**: foto ≈ 1. Para desenho com olhos grandes, aumente.
+- **Intensidade das expressões**: se o rosto deformar demais, diminua.
+- **Boca**: cada som tem a sua forma (a abre, i/e espalham, o/u arredondam,
+  m/b/p fecham os lábios). O servidor de voz manda o tempo de cada palavra e o
+  app converte o texto em formas da boca, sincronizadas com o áudio. Com um
+  `server.py` antigo (sem `/speak-sync`) cai para seguir só volume e timbre.
+- **Cabeça**: gira e inclina em pseudo-3D (paralaxe), olha de lado de vez em
+  quando, desvia o rosto quando envergonhada. O controle "Movimento da
+  cabeça" ajusta (ou zera) isso, e "Testar giro" mostra o limite.
 - **Olhos/sobrancelhas**: piscam sozinhos e mudam com a emoção.
 - **Emoção**: o modelo começa cada resposta com uma tag (`[feliz]`,
   `[triste]`, `[bravo]`, `[surpreso]`, `[envergonhado]`, `[neutro]`), que é
@@ -96,9 +119,11 @@ emoções e a fala antes de salvar.
 - Personagens antigos (sem os pontos) continuam com o balanço simples até
   você calibrar o rosto no editor.
 
-É um fantoche 2D (a imagem é deformada), não vídeo gerado por IA. Funciona
+É um fantoche 2D (a imagem é deformada), não vídeo gerado por IA. O giro da
+cabeça é só paralaxe: vai bem até uns 15–18°, e as orelhas e o contorno do
+cabelo não acompanham. Funciona
 melhor com imagem de frente e boca fechada; o fundo da imagem se mexe junto,
-então PNG com fundo transparente fica bem melhor.
+então use "Remover fundo" (ou um PNG transparente).
 
 ## Limitações da versão local (comparado ao original)
 

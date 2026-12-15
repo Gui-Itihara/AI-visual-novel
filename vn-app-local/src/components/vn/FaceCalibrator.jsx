@@ -11,10 +11,32 @@ const HANDLES = [
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
+function Slider({ label, hint, value, min, max, step, onChange }) {
+  return (
+    <label className="block">
+      <span className="flex items-baseline justify-between text-xs text-white/60">
+        {label}
+        <span className="text-white/30">{value.toFixed(2)}</span>
+      </span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="mt-1 w-full accent-white"
+      />
+      <span className="text-[10px] text-white/30">{hint}</span>
+    </label>
+  );
+}
+
 export default function FaceCalibrator({ src, face, onChange }) {
   const boxRef = useRef(null);
   const [emotion, setEmotion] = useState("neutro");
   const [talking, setTalking] = useState(false);
+  const [yawTest, setYawTest] = useState(null); // null = movimento automático
   const [unsupported, setUnsupported] = useState(false);
   const current = face || DEFAULT_FACE;
 
@@ -83,6 +105,7 @@ export default function FaceCalibrator({ src, face, onChange }) {
                 face={current}
                 emotion={emotion}
                 talkMode={talking ? "synthetic" : "off"}
+                manualYaw={yawTest}
                 onUnsupported={() => setUnsupported(true)}
               />
             )}
@@ -102,6 +125,49 @@ export default function FaceCalibrator({ src, face, onChange }) {
                 {label}
               </button>
             ))}
+          </div>
+          <Slider
+            label="Tamanho dos olhos"
+            hint="foto ≈ 1 · desenho de olhos grandes: aumente"
+            value={current.eyeScale ?? 1}
+            min={0.5}
+            max={2.5}
+            step={0.05}
+            onChange={(eyeScale) => onChange({ ...current, eyeScale })}
+          />
+          <Slider
+            label="Intensidade das expressões"
+            hint="se o rosto deformar demais, diminua"
+            value={current.intensity ?? 0.8}
+            min={0}
+            max={1.5}
+            step={0.05}
+            onChange={(intensity) => onChange({ ...current, intensity })}
+          />
+          <Slider
+            label="Movimento da cabeça"
+            hint="giro, inclinação e olhares de lado · 0 deixa a cabeça parada"
+            value={current.headMotion ?? 1}
+            min={0}
+            max={1.5}
+            step={0.05}
+            onChange={(headMotion) => onChange({ ...current, headMotion })}
+          />
+          <div>
+            <Slider
+              label="Testar giro da cabeça"
+              hint={yawTest === null ? "automático — arraste para ver o limite do giro" : "manual"}
+              value={yawTest ?? 0}
+              min={-0.3}
+              max={0.3}
+              step={0.01}
+              onChange={setYawTest}
+            />
+            {yawTest !== null && (
+              <button type="button" onClick={() => setYawTest(null)} className="mt-1 text-[11px] text-white/50 underline">
+                voltar ao automático
+              </button>
+            )}
           </div>
           <button
             type="button"

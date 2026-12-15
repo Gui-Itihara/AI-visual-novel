@@ -1,0 +1,2 @@
+# Opcional: recorte de fundo do avatar (botão "Remover fundo" no editor)
+rembg[cpu]>=2.0.60

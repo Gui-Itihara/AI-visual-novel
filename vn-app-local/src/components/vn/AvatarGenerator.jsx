@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Image } from "@/components/ui/image";
-import { Loader2, Upload } from "lucide-react";
+import { Eraser, Loader2, Undo2, Upload } from "lucide-react";
 import { resizeImageFile } from "@/lib/fileToDataUrl";
+import { removeBackground } from "@/lib/bgRemoval";
 import FaceCalibrator from "@/components/vn/FaceCalibrator";
 
 // Envia a imagem do personagem e marca olhos/boca para animá-lo.
@@ -9,6 +10,29 @@ import FaceCalibrator from "@/components/vn/FaceCalibrator";
 export default function AvatarGenerator({ value, face, onChange, onFaceChange }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [removing, setRemoving] = useState(false);
+  // Imagem antes do recorte, para poder desfazer (só enquanto o editor está aberto).
+  const [originalUrl, setOriginalUrl] = useState(null);
+
+  const cutout = async () => {
+    setError("");
+    setRemoving(true);
+    try {
+      const url = await removeBackground(value);
+      setOriginalUrl((prev) => prev || value);
+      // keepFace: o recorte mantém as proporções, então as marcações continuam valendo.
+      onChange({ url, prompt: "recorte", keepFace: true });
+    } catch (err) {
+      setError(err.message || "Falha ao remover o fundo");
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  const restore = () => {
+    onChange({ url: originalUrl, prompt: "original", keepFace: true });
+    setOriginalUrl(null);
+  };
 
   const upload = async (e) => {
     const file = e.target.files?.[0];
@@ -17,6 +41,7 @@ export default function AvatarGenerator({ value, face, onChange, onFaceChange })
     setLoading(true);
     try {
       const url = await resizeImageFile(file, 1024);
+      setOriginalUrl(null);
       onChange({ url, prompt: file.name });
     } catch (err) {
       setError(err.message || "Falha ao carregar a imagem");
@@ -49,6 +74,31 @@ export default function AvatarGenerator({ value, face, onChange, onFaceChange })
             <Upload className="h-4 w-4" /> Enviar imagem
             <input type="file" accept="image/*" onChange={upload} className="hidden" />
           </label>
+          {value && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={cutout}
+                disabled={removing}
+                className="inline-flex items-center gap-2 rounded-md bg-white/5 px-4 py-2 text-sm text-white/70 ring-1 ring-white/10 hover:bg-white/10 disabled:opacity-50"
+              >
+                {removing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eraser className="h-4 w-4" />}
+                {removing ? "Removendo fundo…" : "Remover fundo"}
+              </button>
+              {originalUrl && !removing && (
+                <button
+                  type="button"
+                  onClick={restore}
+                  className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm text-white/50 hover:text-white"
+                >
+                  <Undo2 className="h-4 w-4" /> Restaurar original
+                </button>
+              )}
+            </div>
+          )}
+          {removing && (
+            <p className="text-xs text-white/40">Na primeira vez o modelo (~180 MB) é baixado, então demora mais.</p>
+          )}
           {error && <p className="text-xs text-red-400">{error}</p>}
         </div>
       </div>

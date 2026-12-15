@@ -2,11 +2,17 @@
 // Além de tocar o áudio, mede volume/timbre em tempo real (Web Audio) para
 // o avatar animado mexer a boca em sincronia (getVoiceMetrics).
 
+import { buildVisemeTimeline, sampleVisemes } from "@/lib/visemes";
+
 const VOICE_URL = import.meta.env.VITE_VOICE_URL || "http://localhost:5055";
+
+// Os lábios se mexem um pouco ANTES do som sair; adiantar ~50 ms fica natural.
+const LIP_LEAD = 0.05;
 
 let currentAudio = null;
 let currentUrl = null;
 let currentSource = null;
+let currentTimeline = null; // formas da boca por palavra (se o servidor mandou os tempos)
 
 let audioCtx = null;
 let analyser = null;
@@ -44,15 +50,20 @@ export function stopSpeaking() {
     URL.revokeObjectURL(currentUrl);
     currentUrl = null;
   }
+  currentTimeline = null;
 }
 
 /**
  * Métricas do áudio que está tocando agora.
- * level: 0..1 (quão alto) — controla a abertura da boca.
+ * level: 0..1 (quão alto) — intensidade da fala.
  * bright: 0..1 (0 = grave/vogais fechadas "o,u"; 1 = agudo/abertas "e,i").
+ * viseme: {open, wid} da forma da boca naquele instante (vem do texto +
+ *   tempo das palavras), ou null se o servidor não mandou os tempos.
  */
 export function getVoiceMetrics() {
-  if (!analyser || !currentAudio || currentAudio.paused) return { level: 0, bright: 0.5 };
+  if (!currentAudio || currentAudio.paused) return { level: 0, bright: 0.5, viseme: null };
+  const viseme = currentTimeline ? sampleVisemes(currentTimeline, currentAudio.currentTime + LIP_LEAD) : null;
+  if (!analyser) return { level: 0.7, bright: 0.5, viseme };
 
   analyser.getByteTimeDomainData(timeData);
   let sum = 0;
@@ -76,7 +87,33 @@ export function getVoiceMetrics() {
   const hi = avg(1500, 4000);
   const bright = lo + hi > 1 ? hi / (lo + hi) : 0.5;
 
-  return { level, bright };
+  return { level, bright, viseme };
+}
+
+const post = (path, body) =>
+  fetch(`${VOICE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+/** Áudio + tempo das palavras. Servidor antigo (sem /speak-sync): só o áudio. */
+async function fetchSpeech(text, voice) {
+  try {
+    const res = await post("/speak-sync", { text, voice });
+    if (res.ok) {
+      const json = await res.json();
+      const bin = atob(json.audio);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return { blob: new Blob([bytes], { type: "audio/mpeg" }), words: json.words };
+    }
+  } catch (err) {
+    console.warn("speak-sync indisponível, usando /speak:", err);
+  }
+  const res = await post("/speak", { text, voice });
+  if (!res.ok) throw new Error(`Servidor de voz respondeu ${res.status}`);
+  return { blob: await res.blob(), words: null };
 }
 
 /**
@@ -92,18 +129,12 @@ export async function speak(text, { voice = "river", onStart, onEnd } = {}) {
   stopSpeaking();
 
   try {
-    const res = await fetch(`${VOICE_URL}/speak`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, voice }),
-    });
-    if (!res.ok) throw new Error(`Servidor de voz respondeu ${res.status}`);
-
-    const blob = await res.blob();
+    const { blob, words } = await fetchSpeech(text, voice);
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     currentAudio = audio;
     currentUrl = url;
+    currentTimeline = words?.length ? buildVisemeTimeline(words) : null;
 
     // Liga o áudio ao analisador. Se falhar, o som toca normalmente — só
     // o avatar fica sem sincronia de boca.

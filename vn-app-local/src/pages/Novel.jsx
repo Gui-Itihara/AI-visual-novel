@@ -140,6 +140,7 @@ ${character.name}:`,
         emotion={emotion}
         talkMode={talkMode}
         thinking={waiting}
+        talkText={line}
       />
 
       {/* UI layer */}

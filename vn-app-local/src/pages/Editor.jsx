@@ -104,12 +104,12 @@ export default function Editor() {
             <AvatarGenerator
               value={form.avatar_url}
               face={form.avatar_face}
-              onChange={({ url }) => set({ avatar_url: url, avatar_face: null })}
+              onChange={({ url, keepFace }) => set(keepFace ? { avatar_url: url } : { avatar_url: url, avatar_face: null })}
               onFaceChange={(avatar_face) => set({ avatar_face })}
             />
           </Section>
 
-          <Section title="Voz" hint="Usa a voz sintetizada do seu navegador (Web Speech API) — grátis e ilimitada.">
+          <Section title="Voz" hint="Usa o servidor de voz local (edge-tts) — grátis e sem limite. Cada voz tem tom e velocidade próprios.">
             <VoicePicker value={form.voice} onChange={(voice) => set({ voice })} />
             <div className="flex items-center gap-3 pt-2">
               <Switch checked={form.voice_enabled} onCheckedChange={(voice_enabled) => set({ voice_enabled })} />

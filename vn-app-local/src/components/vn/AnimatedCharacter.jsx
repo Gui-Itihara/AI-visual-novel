@@ -14,6 +14,7 @@ export default function AnimatedCharacter({
   emotion = "neutro",
   talkMode = "off",
   thinking = false,
+  talkText = "",
 }) {
   const [blink, setBlink] = useState(false);
   const [glFailed, setGlFailed] = useState(false);
@@ -76,6 +77,7 @@ export default function AnimatedCharacter({
             emotion={emotion}
             talkMode={talkMode}
             thinking={thinking}
+            talkText={talkText}
             onUnsupported={() => setGlFailed(true)}
             style={{ filter: "drop-shadow(0 8px 32px rgba(0,0,0,0.6))" }}
           />
