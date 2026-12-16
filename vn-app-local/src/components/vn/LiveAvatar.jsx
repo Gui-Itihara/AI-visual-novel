@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { EMOTION_PRESETS, normalizeFace } from "@/lib/faceRig";
 import { getVoiceMetrics } from "@/lib/speech";
 import { buildVisemeTimeline, estimateWords, sampleVisemes } from "@/lib/visemes";
+import { createBeats, createBlinker, createGaze } from "@/lib/avatarMotion";
 
 const DEMO_TEXT = "Olá! Tudo bem? Eu estou muito feliz em te conhecer. Vamos conversar um pouco?";
 
@@ -14,7 +15,7 @@ const DEMO_TEXT = "Olá! Tudo bem? Eu estou muito feliz em te conhecer. Vamos co
 //
 // Espaço "p": x em [0,1] (largura da imagem), y em [0, H/W] — isotrópico.
 
-const GRID = 128; // malha fina: olhos de foto ocupam poucos pixels
+const GRID = 96; // resolução suficiente para a deformação facial com menos carga na GPU
 
 const VERT = `
 attribute vec2 aUV;
@@ -411,18 +412,14 @@ export default function LiveAvatar({
         headTilt: 0, headY: 0, talkMix: 0, yaw: 0, pitch: 0,
       };
       const synth = { text: null, timeline: null, t0: 0 };
-      let nextGlance = performance.now() + 3000;
-      let glanceUntil = 0;
-      let glanceYaw = 0;
-      let glancePitch = 0;
+      const blinker = createBlinker();
+      const gaze = createGaze();
+      const beats = createBeats();
       const widMod = (w) => (w > 0 ? 0.16 * w : 0.28 * w);
       let geo = null;
       let geoFace = undefined;
       const t0 = performance.now();
       let last = t0;
-      let nextBlink = t0 + 1800 + Math.random() * 1500;
-      let blinkStart = -1;
-      let pendingDouble = false;
 
       const frame = (now) => {
         if (disposed) return;
@@ -442,6 +439,7 @@ export default function LiveAvatar({
         let targetOpen = 0;
         let targetWidth = 0;
         let talkLevel = 0;
+        let speechAccent = 0;
         if (cur.manualOpen != null) {
           targetOpen = cur.manualOpen;
           talkLevel = cur.manualOpen;
@@ -449,6 +447,7 @@ export default function LiveAvatar({
         } else if (cur.talkMode === "audio") {
           const m = getVoiceMetrics();
           talkLevel = m.level;
+          speechAccent = beats.update(now, dt, m.level);
           if (m.viseme) {
             // forma de cada som (texto + tempo das palavras); o volume só modula a força
             targetOpen = clamp(m.viseme.open * (0.65 + 0.7 * m.level), 0, 1);
@@ -470,7 +469,12 @@ export default function LiveAvatar({
           targetOpen = v.open * 0.9;
           targetWidth = widMod(v.wid);
           talkLevel = v.open > 0.05 ? 0.7 : 0;
+          speechAccent = beats.update(now, dt, talkLevel);
+        } else {
+          beats.update(now, dt, 0);
         }
+        if (cur.manualOpen != null) speechAccent = beats.update(now, dt, talkLevel);
+        targetOpen = clamp(targetOpen + speechAccent * 0.10, 0, 1);
         st.open = damp(st.open, targetOpen, targetOpen > st.open ? 26 : 20, dt);
         st.widthMod = damp(st.widthMod, targetWidth, 18, dt);
         st.talkMix = damp(st.talkMix, talkLevel > 0.05 ? 1 : 0, 6, dt);
@@ -498,37 +502,16 @@ export default function LiveAvatar({
         st.headY = damp(st.headY, tHeadY, 4, dt);
 
         // --- piscar (aleatório, às vezes duplo) ---
-        if (blinkStart < 0 && now > nextBlink) {
-          blinkStart = now;
-          pendingDouble = Math.random() < 0.18;
-        }
-        let blink = 0;
-        if (blinkStart >= 0) {
-          const e = (now - blinkStart) / 1000;
-          const dur = 0.2;
-          if (e < dur) {
-            blink = e < 0.07 ? e / 0.07 : 1 - (e - 0.07) / (dur - 0.07);
-          } else {
-            blinkStart = -1;
-            nextBlink = now + (pendingDouble ? 200 : 2200 + Math.random() * 3800);
-            pendingDouble = false;
-          }
-        }
+        let blink = blinker.update(now);
 
         if (cur.manualBlink != null) blink = cur.manualBlink;
 
         // --- cabeça: respiração, balanço, aceno e giro ---
         const hm = geo.headMotion; // controle "Movimento da cabeça" do editor
         // de vez em quando olha de lado, como uma pessoa de verdade
-        if (now > nextGlance) {
-          glanceYaw = (Math.random() - 0.5) * 0.3;
-          glancePitch = (Math.random() - 0.5) * 0.1;
-          glanceUntil = now + 900 + Math.random() * 1400;
-          nextGlance = glanceUntil + 2500 + Math.random() * 5000;
-        }
-        const glancing = now < glanceUntil;
-        const tYaw = preset.headYaw * k + (glancing ? glanceYaw : 0) + (cur.thinking ? 0.12 : 0);
-        const tPitch = preset.headPitch * k + (glancing ? glancePitch : 0) + (cur.thinking ? -0.06 : 0) + talkLevel * 0.03;
+        const glance = gaze.update(now);
+        const tYaw = preset.headYaw * k + glance.yaw + (cur.thinking ? 0.12 : 0);
+        const tPitch = preset.headPitch * k + glance.pitch + (cur.thinking ? -0.06 : 0) + talkLevel * 0.03;
         st.yaw = damp(st.yaw, tYaw, 2.5, dt);
         st.pitch = damp(st.pitch, tPitch, 3, dt);
         let yaw = (st.yaw + 0.045 * Math.sin(t * 0.31) + 0.025 * Math.sin(t * 0.77 + 1.0)
@@ -546,7 +529,7 @@ export default function LiveAvatar({
         const scale = 1 + 0.004 * Math.sin(t * 1.6);
 
         // --- tamanho do canvas / enquadramento (contain) ---
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         const cw = Math.round(canvas.clientWidth * dpr);
         const ch = Math.round(canvas.clientHeight * dpr);
         if (cw < 2 || ch < 2) return;
