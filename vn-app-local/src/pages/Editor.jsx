@@ -32,6 +32,7 @@ export default function Editor() {
     avatar_face: null,
     voice: "river",
     voice_enabled: true,
+    talking_video_enabled: false,
     scene_url: SCENES[0].url,
     scene_name: SCENES[0].name,
   });
@@ -54,6 +55,7 @@ export default function Editor() {
       avatar_face: form.avatar_face,
       voice: form.voice,
       voice_enabled: form.voice_enabled,
+      talking_video_enabled: form.talking_video_enabled,
       scene_url: form.scene_url,
       scene_name: form.scene_name,
     };
@@ -109,11 +111,18 @@ export default function Editor() {
             />
           </Section>
 
-          <Section title="Voz" hint="Usa o servidor de voz local (edge-tts) — grátis e sem limite. Cada voz tem tom e velocidade próprios.">
+          <Section title="Voz" hint="Usa Kokoro local com uma voz genérica em português. Os pesos precisam ser baixados uma vez; Edge TTS é uma opção online.">
             <VoicePicker value={form.voice} onChange={(voice) => set({ voice })} />
             <div className="flex items-center gap-3 pt-2">
               <Switch checked={form.voice_enabled} onCheckedChange={(voice_enabled) => set({ voice_enabled })} />
               <span className="text-sm text-white/60">Falar as respostas em voz alta</span>
+            </div>
+          </Section>
+
+          <Section title="Vídeo falante" hint="Gera um clipe local sincronizando a fala com uma gravação autorizada. Requer MuseTalk e os pesos instalados; em CPU pode levar vários minutos.">
+            <div className="flex items-center gap-3">
+              <Switch checked={form.talking_video_enabled} onCheckedChange={(talking_video_enabled) => set({ talking_video_enabled })} />
+              <span className="text-sm text-white/60">Usar vídeo falante nas respostas</span>
             </div>
           </Section>
 

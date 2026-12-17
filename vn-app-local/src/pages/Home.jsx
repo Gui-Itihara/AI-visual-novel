@@ -32,6 +32,15 @@ export default function Home() {
           </Link>
         </header>
 
+        <Link to="/test-3d" className="mt-10 flex max-w-xl items-center gap-5 overflow-hidden rounded-3xl border border-indigo-300/20 bg-white/[0.04] p-3 transition hover:bg-white/[0.08]">
+          <img src="/avatars/test-3d-cutout.png" alt="Prévia do avatar Teste 3D" className="h-24 w-20 rounded-2xl bg-black/20 object-cover object-top" />
+          <span>
+            <span className="block text-xs uppercase tracking-[0.25em] text-indigo-200/60">Experimento</span>
+            <span className="mt-1 block text-xl font-medium">Teste 3D</span>
+            <span className="mt-1 block text-sm text-white/45">Abrir avatar e testar movimentos</span>
+          </span>
+        </Link>
+
         <div className="mt-16">
           {characters === null ? (
             <div className="flex justify-center py-24">

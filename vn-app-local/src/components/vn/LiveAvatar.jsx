@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { EMOTION_PRESETS, normalizeFace } from "@/lib/faceRig";
 import { getVoiceMetrics } from "@/lib/speech";
 import { buildVisemeTimeline, estimateWords, sampleVisemes } from "@/lib/visemes";
-import { createBeats, createBlinker, createGaze } from "@/lib/avatarMotion";
+import { createBlinker, createGaze } from "@/lib/avatarMotion";
 
 const DEMO_TEXT = "Olá! Tudo bem? Eu estou muito feliz em te conhecer. Vamos conversar um pouco?";
 
@@ -53,8 +53,15 @@ float g2(vec2 q) { return exp(-dot(q, q)); }
 // paralaxe quando a cabeça gira. Não é um modelo 3D de verdade.
 float headDepth(vec2 p) {
   vec2 q = (p - uHeadC) / uHeadR;
-  float z = sqrt(max(0.0, 1.0 - dot(q, q))) * 0.95 * uD;
-  z += 0.22 * uD * g2((p - uNose) / vec2(0.16 * uD, 0.30 * uD));
+  float z = sqrt(max(0.0, 1.0 - dot(q, q))) * 0.72 * uD;
+  z += 0.22 * uD * g2((p - uHeadC) / vec2(0.72 * uD, 0.92 * uD));
+  z += 0.30 * uD * g2((p - uNose) / vec2(0.16 * uD, 0.30 * uD));
+  // Continuação do volume pelo pescoço e pelos ombros. Pixels transparentes
+  // não aparecem, mas a malha abaixo deles acompanha a mesma rotação 3D.
+  vec2 neck = p - (uMouthL + uMouthR) * 0.5 - vec2(0.0, 2.25 * uD);
+  z += 0.28 * uD * g2(neck / vec2(0.72 * uD, 1.75 * uD));
+  vec2 shoulders = p - (uMouthL + uMouthR) * 0.5 - vec2(0.0, 3.35 * uD);
+  z += 0.18 * uD * g2(shoulders / vec2(2.8 * uD, 1.05 * uD));
   return z;
 }
 
@@ -93,7 +100,7 @@ void main() {
   vec2 mid = 0.5 * (uEyeL + uEyeR);
 
   // mandíbula: tudo abaixo da linha dos lábios desce; acima fica parado
-  float G = uOpen * 0.62 * uMw;
+  float G = uOpen * 0.54 * uMw;
   float dx = p0.x - M.x;
   float jx = dx / (0.75 * uMw + 0.22 * uD);
   float wxj = exp(-jx * jx);
@@ -122,22 +129,29 @@ void main() {
   vP = p;
   vUV = aUV;
 
-  // giro e inclinação da cabeça (paralaxe 2.5D): o rosto desliza sobre o
-  // contorno da cabeça, mais no centro (nariz) e nada na borda.
-  vec2 hq = (p0 - uHeadC) / uHeadR;
-  float hmask = 1.0 - smoothstep(0.85, 1.2, length(hq));
-  float hz = headDepth(p0);
-  p.x += (p0.x - uHeadC.x) * (cos(uYaw) - 1.0) * hmask + hz * sin(uYaw);
-  p.y += (p0.y - uHeadC.y) * (cos(uPitch) - 1.0) * hmask + hz * sin(uPitch);
+  // Malha facial com profundidade: o centro (nariz) projeta para frente e
+  // as bordas recuam. Yaw/pitch agora rotacionam a superfície em 3D.
+  float z = headDepth(p0);
+  vec3 facePos = vec3(p.x - uHeadC.x, p.y - uHeadC.y, z);
+  float cy = cos(uYaw), sy = sin(uYaw);
+  facePos = vec3(cy * facePos.x + sy * facePos.z, facePos.y,
+                 -sy * facePos.x + cy * facePos.z);
+  float cp = cos(uPitch), sp = sin(uPitch);
+  facePos = vec3(facePos.x, cp * facePos.y - sp * facePos.z,
+                 sp * facePos.y + cp * facePos.z);
+  p = facePos.xy + uHeadC;
 
-  // movimento da cabeça (gira em torno do pescoço)
+  // giro e balanço em torno do pescoço, preservando a profundidade 3D
   vec2 r = p - uPivot;
   float c = cos(uTheta);
   float s = sin(uTheta);
   r = vec2(c * r.x - s * r.y, s * r.x + c * r.y) * uScale;
   vec2 ph = uPivot + r + uT;
   vec2 pn = vec2(ph.x, ph.y / uAspect);
-  gl_Position = vec4((pn.x - 0.5) * 2.0 * uFit.x, -(pn.y - 0.5) * 2.0 * uFit.y, 0.0, 1.0);
+  // No WebGL, w menor aproxima o ponto da câmera; a face projeta para frente.
+  float perspective = max(0.75, 1.0 - facePos.z * 0.12);
+  vec2 clip = (pn - 0.5) * 2.0 * uFit;
+  gl_Position = vec4(clip.x, -clip.y, clamp(-facePos.z * 0.08, -0.1, 0.1), perspective);
 }
 `;
 
@@ -177,14 +191,15 @@ void main() {
 
   // interior da boca: gradiente escuro, dentes em cima, língua embaixo
   vec2 M = 0.5 * (uMouthL + uMouthR);
-  float G = uOpen * 0.62 * uMw;
+  float G = uOpen * 0.54 * uMw;
   float rnd = clamp(-uWidthMod / 0.2, 0.0, 1.0); // 1 = boca arredondada (o/u)
   float ax = 0.5 * uMw * (1.0 + uWidthMod) * (0.82 + 0.18 * uOpen);
   float ay = 0.5 * G;
   vec2 d = vP - vec2(M.x, M.y + ay);
   float q = (d.x / ax) * (d.x / ax);
   // formato: losango de cantos finos (a/e/i), elipse (o/u)
-  float profile = mix(1.0 - q, sqrt(max(0.0, 1.0 - q)), rnd);
+  // Evita cantos em losango; lábios reais mantêm um contorno arredondado.
+  float profile = pow(max(0.0, 1.0 - q), mix(0.68, 0.52, rnd));
   float edge = abs(d.y) - ay * profile;
   float soft = 0.022 * uMw + 0.00005;
   float inside = 1.0 - smoothstep(0.9, 1.0, q);
@@ -196,13 +211,13 @@ void main() {
     vec3 col = mix(vec3(0.07, 0.012, 0.02), vec3(0.28, 0.06, 0.08), smoothstep(0.2, 1.0, t));
     // língua
     float tongue = smoothstep(0.50, 0.80, t) * (1.0 - smoothstep(0.5, 0.95, ex));
-    col = mix(col, vec3(0.60, 0.23, 0.26) * (0.85 + 0.15 * t), tongue * 0.85);
+    col = mix(col, vec3(0.48, 0.16, 0.19) * (0.88 + 0.12 * t), tongue * 0.72);
     // sombra perto dos lábios (dá profundidade)
     col *= mix(0.6, 1.0, smoothstep(0.0, 0.30, min(t, 1.0 - t)));
     // dentes de cima (somem quando a boca está arredondada ou quase fechada)
-    float teethVis = smoothstep(0.10, 0.28, uOpen) * (1.0 - 0.85 * rnd);
+    float teethVis = smoothstep(0.16, 0.42, uOpen) * (1.0 - 0.9 * rnd);
     float teeth = (1.0 - smoothstep(0.20, 0.38, t)) * teethVis * (1.0 - smoothstep(0.7, 1.0, ex));
-    col = mix(col, vec3(0.90, 0.87, 0.82) * (0.78 + 0.22 * (1.0 - ex)), teeth * 0.92);
+    col = mix(col, vec3(0.90, 0.87, 0.82) * (0.78 + 0.22 * (1.0 - ex)), teeth * 0.78);
     rgb = mix(rgb, col * a, mask);
   }
 
@@ -260,7 +275,7 @@ function rigGeometry(face, aspect) {
   const midX = (eL[0] + eR[0]) / 2;
   const midY = (eL[1] + eR[1]) / 2;
   const headC = [midX, (midY + mouthY) / 2 - 0.05 * d];
-  const headR = [1.05 * d, 1.45 * d];
+  const headR = [1.65 * d, 2.20 * d];
   const nose = [midX, midY + 0.45 * (mouthY - midY)];
   return {
     eL, eR, mL, mR, d, mw, pivot, headC, headR, nose,
@@ -414,7 +429,6 @@ export default function LiveAvatar({
       const synth = { text: null, timeline: null, t0: 0 };
       const blinker = createBlinker();
       const gaze = createGaze();
-      const beats = createBeats();
       const widMod = (w) => (w > 0 ? 0.16 * w : 0.28 * w);
       let geo = null;
       let geoFace = undefined;
@@ -439,7 +453,6 @@ export default function LiveAvatar({
         let targetOpen = 0;
         let targetWidth = 0;
         let talkLevel = 0;
-        let speechAccent = 0;
         if (cur.manualOpen != null) {
           targetOpen = cur.manualOpen;
           talkLevel = cur.manualOpen;
@@ -447,10 +460,9 @@ export default function LiveAvatar({
         } else if (cur.talkMode === "audio") {
           const m = getVoiceMetrics();
           talkLevel = m.level;
-          speechAccent = beats.update(now, dt, m.level);
           if (m.viseme) {
-            // forma de cada som (texto + tempo das palavras); o volume só modula a força
-            targetOpen = clamp(m.viseme.open * (0.65 + 0.7 * m.level), 0, 1);
+            // A forma acompanha o fonema; o volume só dá uma variação sutil.
+            targetOpen = clamp(m.viseme.open * (0.88 + 0.12 * m.level), 0, 1);
             targetWidth = widMod(m.viseme.wid);
           } else {
             // sem os tempos das palavras: segue volume e timbre (menos preciso)
@@ -469,12 +481,7 @@ export default function LiveAvatar({
           targetOpen = v.open * 0.9;
           targetWidth = widMod(v.wid);
           talkLevel = v.open > 0.05 ? 0.7 : 0;
-          speechAccent = beats.update(now, dt, talkLevel);
-        } else {
-          beats.update(now, dt, 0);
         }
-        if (cur.manualOpen != null) speechAccent = beats.update(now, dt, talkLevel);
-        targetOpen = clamp(targetOpen + speechAccent * 0.10, 0, 1);
         st.open = damp(st.open, targetOpen, targetOpen > st.open ? 26 : 20, dt);
         st.widthMod = damp(st.widthMod, targetWidth, 18, dt);
         st.talkMix = damp(st.talkMix, talkLevel > 0.05 ? 1 : 0, 6, dt);

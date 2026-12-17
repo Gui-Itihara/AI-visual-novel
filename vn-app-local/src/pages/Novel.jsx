@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Character, Message } from "@/lib/localdb";
 import { invokeLLMStream } from "@/lib/ollama";
@@ -21,6 +21,10 @@ export default function Novel() {
   const [isTalking, setIsTalking] = useState(false);
   const [emotion, setEmotion] = useState("neutro");
   const [error, setError] = useState("");
+  const [talkingVideoUrl, setTalkingVideoUrl] = useState("");
+  const [renderingVideo, setRenderingVideo] = useState(false);
+  const [videoNeedsClick, setVideoNeedsClick] = useState(false);
+  const talkingVideoRef = useRef(null);
 
   useEffect(() => {
     if (!id) return;
@@ -34,6 +38,17 @@ export default function Novel() {
 
   // Para a fala se sair da página no meio de uma resposta.
   useEffect(() => () => stopSpeaking(), []);
+
+  useEffect(() => {
+    if (!talkingVideoUrl) return undefined;
+    const video = talkingVideoRef.current;
+    if (!video) return undefined;
+    video.play().catch(() => setVideoNeedsClick(true));
+    return () => {
+      video.pause();
+      URL.revokeObjectURL(talkingVideoUrl);
+    };
+  }, [talkingVideoUrl]);
 
   const last = messages.filter((m) => m.role === "character").slice(-1)[0];
   const lastUser = messages.filter((m) => m.role === "user").slice(-1)[0];
@@ -53,17 +68,26 @@ export default function Novel() {
     speak(text, {
       voice: character.voice || "river",
       lang: "pt-BR",
+      videoAvatar: Boolean(character.talking_video_enabled),
       onStart: () => setIsTalking(true),
       onEnd: () => setIsTalking(false),
+      onVideoRendering: setRenderingVideo,
+      onVideo: (blob) => {
+        setVideoNeedsClick(false);
+        setTalkingVideoUrl(URL.createObjectURL(blob));
+      },
+      onError: (err) => setError(err.message || "Falha ao gerar o vídeo falante local."),
     });
   };
 
   const send = async () => {
-    if (!input.trim() || thinking) return;
+    if (!input.trim() || thinking || renderingVideo) return;
     const text = input;
     setInput("");
     setThinking(true);
     setError("");
+    setTalkingVideoUrl("");
+    setRenderingVideo(false);
     const userMsg = await Message.create({ character_id: id, role: "user", content: text });
     setMessages((m) => [...m, userMsg]);
 
@@ -132,16 +156,36 @@ ${character.name}:`,
       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/30" />
 
       {/* Animated character — sits above the dialogue bar */}
-      <AnimatedCharacter
-        avatarUrl={character.avatar_url}
-        name={character.name}
-        isTalking={isTalking}
-        face={character.avatar_face}
-        emotion={emotion}
-        talkMode={talkMode}
-        thinking={waiting}
-        talkText={line}
-      />
+      {talkingVideoUrl ? (
+        <div className="absolute bottom-[18%] left-1/2 z-10 h-[min(72vh,560px)] w-[min(46vh,340px)] -translate-x-1/2 select-none">
+          <video
+            ref={talkingVideoRef}
+            src={talkingVideoUrl}
+            playsInline
+            className="h-full w-full object-contain drop-shadow-2xl"
+            onPlay={() => { setIsTalking(true); setVideoNeedsClick(false); }}
+            onEnded={() => setIsTalking(false)}
+            onError={() => setError("Não foi possível reproduzir o vídeo gerado.")}
+          />
+          {videoNeedsClick && (
+            <button
+              className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/75 px-4 py-2 text-sm text-white"
+              onClick={() => talkingVideoRef.current?.play().catch(() => {})}
+            >Reproduzir resposta</button>
+          )}
+        </div>
+      ) : (
+        <AnimatedCharacter
+          avatarUrl={character.avatar_url}
+          name={character.name}
+          isTalking={isTalking}
+          face={character.avatar_face}
+          emotion={emotion}
+          talkMode={talkMode}
+          thinking={waiting || renderingVideo}
+          talkText={line}
+        />
+      )}
 
       {/* UI layer */}
       <div className="relative flex min-h-screen flex-col">
@@ -184,6 +228,11 @@ ${character.name}:`,
           {error && (
             <p className="rounded-2xl bg-red-500/10 px-4 py-2 text-xs text-red-300">{error}</p>
           )}
+          {renderingVideo && (
+            <p className="rounded-2xl bg-black/55 px-4 py-2 text-xs text-white/65 backdrop-blur">
+              Gerando o vídeo falante localmente. Em CPU, isso pode demorar alguns minutos.
+            </p>
+          )}
           {lastUser && !showLog && (
             <p className="text-right text-sm text-white/50">Você: {lastUser.content}</p>
           )}
@@ -193,10 +242,11 @@ ${character.name}:`,
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && send()}
-              placeholder="O que você diz?"
+              disabled={thinking || renderingVideo}
+              placeholder={renderingVideo ? "Renderizando resposta…" : "O que você diz?"}
               className="h-12 rounded-full border-white/15 bg-black/50 px-5 text-white backdrop-blur placeholder:text-white/30"
             />
-            <Button onClick={send} disabled={thinking} className="h-12 w-12 rounded-full bg-white p-0 text-slate-900 hover:bg-white/85">
+            <Button onClick={send} disabled={thinking || renderingVideo} className="h-12 w-12 rounded-full bg-white p-0 text-slate-900 hover:bg-white/85">
               {thinking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </Button>
           </div>

@@ -1,0 +1,5 @@
+﻿# Dependências do mecanismo Kokoro (TTS local, padrão do servidor).
+# Necessárias quando TTS_ENGINE=kokoro.
+kokoro-onnx>=0.6.1
+numpy>=1.24
+misaki-fork[en]

@@ -1,0 +1,34 @@
+.DS_Store
+*.log
+.idea/
+.vscode/
+
+# Python
+*.pyc
+*.pyo
+*.pyd
+__pycache__/
+.ipynb_checkpoints/
+*$py.class
+
+# Ambiente virtual
+/.venv/
+
+# Modelos pesados hospedados no Hugging Face
+/models/
+
+# Resultados e dados gerados localmente
+/results/
+/data/
+
+# Arquivos auxiliares
+/dataset/
+ffmpeg*
+ffmprobe*
+ffplay*
+debug
+exp_out
+.gradio
+
+# Configurações temporárias geradas pelo servidor VN
+/configs/inference/vn_app_*.yaml

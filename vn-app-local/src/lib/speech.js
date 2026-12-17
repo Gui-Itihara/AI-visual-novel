@@ -97,6 +97,18 @@ const post = (path, body) =>
     body: JSON.stringify(body),
   });
 
+async function fetchTalkingVideo(audioBlob) {
+  const form = new FormData();
+  form.append("audio", audioBlob, audioBlob.type === "audio/wav" ? "speech.wav" : "speech.mp3");
+  const res = await fetch(`${VOICE_URL}/talking-video`, { method: "POST", body: form });
+  if (!res.ok) {
+    let message = `Servidor de vídeo respondeu ${res.status}`;
+    try { message = (await res.json()).error || message; } catch { /* resposta sem JSON */ }
+    throw new Error(message);
+  }
+  return res.blob();
+}
+
 /** Áudio + tempo das palavras. Servidor antigo (sem /speak-sync): só o áudio. */
 async function fetchSpeech(text, voice) {
   try {
@@ -106,7 +118,7 @@ async function fetchSpeech(text, voice) {
       const bin = atob(json.audio);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return { blob: new Blob([bytes], { type: "audio/mpeg" }), words: json.words };
+      return { blob: new Blob([bytes], { type: json.mime_type || "audio/mpeg" }), words: json.words };
     }
   } catch (err) {
     console.warn("speak-sync indisponível, usando /speak:", err);
@@ -120,7 +132,10 @@ async function fetchSpeech(text, voice) {
  * @param {string} text
  * @param {{ voice?: string, onStart?: () => void, onEnd?: () => void }} options
  */
-export async function speak(text, { voice = "river", onStart, onEnd } = {}) {
+export async function speak(text, {
+  voice = "river", onStart, onEnd, videoAvatar = false,
+  onVideo, onVideoRendering, onError,
+} = {}) {
   if (!text || !isSpeechSupported()) {
     onEnd?.();
     return;
@@ -130,6 +145,13 @@ export async function speak(text, { voice = "river", onStart, onEnd } = {}) {
 
   try {
     const { blob, words } = await fetchSpeech(text, voice);
+    if (videoAvatar) {
+      onVideoRendering?.(true);
+      const video = await fetchTalkingVideo(blob);
+      onVideoRendering?.(false);
+      onVideo?.(video);
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     currentAudio = audio;
@@ -157,6 +179,8 @@ export async function speak(text, { voice = "river", onStart, onEnd } = {}) {
     audio.onerror = finish;
     await audio.play();
   } catch (err) {
+    onVideoRendering?.(false);
+    onError?.(err);
     console.error(`Falha na voz (o voice-server está rodando em ${VOICE_URL}?):`, err);
     onEnd?.();
   }
