@@ -12,7 +12,7 @@
 // Pode trocar o modelo/URL via .env.local (VITE_OLLAMA_URL, VITE_OLLAMA_MODEL).
 
 const OLLAMA_URL = import.meta.env.VITE_OLLAMA_URL || "http://localhost:11434";
-const OLLAMA_MODEL = import.meta.env.VITE_OLLAMA_MODEL || "llama3.1";
+const OLLAMA_MODEL = import.meta.env.VITE_OLLAMA_MODEL || "llama3.2:3b";
 
 // Mantém o modelo carregado na memória por mais tempo entre mensagens
 // (o padrão do Ollama é 5 minutos) — evita o delay de recarregar o modelo
@@ -81,6 +81,15 @@ export async function invokeLLMStream(prompt, onChunk) {
   }
 
   return full.trim();
+}
+
+/** Sem prompt, o Ollama só carrega o modelo na memória. */
+export function warmUpModel() {
+  fetch(`${OLLAMA_URL}/api/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: OLLAMA_MODEL, keep_alive: KEEP_ALIVE }),
+  }).catch(() => {}); // o erro de verdade aparece ao enviar a mensagem
 }
 
 /** Versão sem streaming (espera a resposta inteira antes de retornar). */

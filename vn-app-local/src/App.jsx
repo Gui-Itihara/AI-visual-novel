@@ -6,6 +6,7 @@ import Home from '@/pages/Home';
 import Editor from '@/pages/Editor';
 import Novel from '@/pages/Novel';
 import Avatar3DTest from '@/pages/Avatar3DTest';
+import Mapa from '@/pages/Mapa';
 
 function App() {
   return (
@@ -16,6 +17,7 @@ function App() {
         <Route path="/test-3d" element={<Avatar3DTest />} />
         <Route path="/editor" element={<Editor />} />
         <Route path="/novel" element={<Novel />} />
+        <Route path="/mapa" element={<Mapa />} />
         <Route path="*" element={<PageNotFound />} />
       </Routes>
     </Router>

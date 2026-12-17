@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Character } from "@/lib/localdb";
+import { saveVrm, deleteVrm } from "@/lib/vrmStore";
 import AvatarGenerator from "@/components/vn/AvatarGenerator";
 import VoicePicker from "@/components/vn/VoicePicker";
 import SceneryPicker, { SCENES } from "@/components/vn/SceneryPicker";
@@ -31,7 +32,9 @@ export default function Editor() {
     avatar_url: "",
     avatar_face: null,
     voice: "river",
-    voice_enabled: true,
+    voice_enabled: false,
+    vrm_id: "",
+    vrm_name: "",
     talking_video_enabled: false,
     scene_url: SCENES[0].url,
     scene_name: SCENES[0].name,
@@ -44,6 +47,17 @@ export default function Editor() {
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 
+  const uploadVrm = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      set({ vrm_id: await saveVrm(file), vrm_name: file.name });
+    } catch {
+      window.alert("Não consegui guardar o arquivo VRM no navegador.");
+    }
+  };
+
   const save = async () => {
     if (!form.name.trim() || !form.persona.trim()) return;
     setSaving(true);
@@ -55,6 +69,8 @@ export default function Editor() {
       avatar_face: form.avatar_face,
       voice: form.voice,
       voice_enabled: form.voice_enabled,
+      vrm_id: form.vrm_id,
+      vrm_name: form.vrm_name,
       talking_video_enabled: form.talking_video_enabled,
       scene_url: form.scene_url,
       scene_name: form.scene_name,
@@ -66,6 +82,7 @@ export default function Editor() {
   };
 
   const remove = async () => {
+    if (form.vrm_id) await deleteVrm(form.vrm_id).catch(() => {});
     await Character.delete(id);
     navigate("/");
   };
@@ -109,6 +126,23 @@ export default function Editor() {
               onChange={({ url, keepFace }) => set(keepFace ? { avatar_url: url } : { avatar_url: url, avatar_face: null })}
               onFaceChange={(avatar_face) => set({ avatar_face })}
             />
+          </Section>
+
+          <Section title="Avatar 3D (opcional)" hint="Arquivo .vrm, que pode ser criado de graça no VRoid Studio. Quando enviado, substitui a imagem na cena.">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="cursor-pointer rounded-md bg-white/5 px-4 py-2 text-sm text-white/70 ring-1 ring-white/10 hover:bg-white/10">
+                Enviar .vrm
+                <input type="file" accept=".vrm" onChange={uploadVrm} className="hidden" />
+              </label>
+              {form.vrm_id && (
+                <>
+                  <span className="text-sm text-white/60">{form.vrm_name}</span>
+                  <button type="button" onClick={() => set({ vrm_id: "", vrm_name: "" })} className="text-sm text-white/40 hover:text-red-400">
+                    Remover
+                  </button>
+                </>
+              )}
+            </div>
           </Section>
 
           <Section title="Voz" hint="Usa Kokoro local com uma voz genérica em português. Os pesos precisam ser baixados uma vez; Edge TTS é uma opção online.">

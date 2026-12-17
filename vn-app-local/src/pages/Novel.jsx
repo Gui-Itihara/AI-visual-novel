@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Character, Message } from "@/lib/localdb";
-import { invokeLLMStream } from "@/lib/ollama";
+import { invokeLLMStream, warmUpModel } from "@/lib/ollama";
 import { speak, stopSpeaking } from "@/lib/speech";
 import { parseEmotionReply, guessEmotion } from "@/lib/emotion";
 import { Image } from "@/components/ui/image";
@@ -11,8 +11,13 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Pencil, Send, Loader2, History } from "lucide-react";
 
+// Carregado só quando o personagem tem modelo 3D.
+const VrmAvatar = lazy(() => import("@/components/vn/VrmAvatar"));
+
 export default function Novel() {
-  const id = new URLSearchParams(window.location.search).get("id");
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get("id");
+  const fromMap = params.get("from") === "mapa";
   const [character, setCharacter] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -25,6 +30,10 @@ export default function Novel() {
   const [renderingVideo, setRenderingVideo] = useState(false);
   const [videoNeedsClick, setVideoNeedsClick] = useState(false);
   const talkingVideoRef = useRef(null);
+  const [vrmFailed, setVrmFailed] = useState(false);
+
+  // Carrega o modelo do Ollama já na abertura, para a 1ª resposta não esperar.
+  useEffect(() => { warmUpModel(); }, []);
 
   useEffect(() => {
     if (!id) return;
@@ -174,6 +183,19 @@ ${character.name}:`,
             >Reproduzir resposta</button>
           )}
         </div>
+      ) : character.vrm_id && !vrmFailed ? (
+        <Suspense fallback={null}>
+          <VrmAvatar
+            vrmId={character.vrm_id}
+            emotion={emotion}
+            talkMode={talkMode}
+            thinking={waiting || renderingVideo}
+            onError={(err) => {
+              setVrmFailed(true);
+              setError(err.message || "Falha ao abrir o avatar 3D.");
+            }}
+          />
+        </Suspense>
       ) : (
         <AnimatedCharacter
           avatarUrl={character.avatar_url}
@@ -191,8 +213,8 @@ ${character.name}:`,
       <div className="relative flex min-h-screen flex-col">
         {/* Top bar */}
         <div className="flex items-center justify-between p-5 sm:p-8">
-          <Link to="/" className="inline-flex items-center gap-2 rounded-full bg-black/40 px-4 py-2 text-sm text-white/70 backdrop-blur hover:text-white">
-            <ArrowLeft className="h-4 w-4" /> Galeria
+          <Link to={fromMap ? "/mapa" : "/"} className="inline-flex items-center gap-2 rounded-full bg-black/40 px-4 py-2 text-sm text-white/70 backdrop-blur hover:text-white">
+            <ArrowLeft className="h-4 w-4" /> {fromMap ? "Mapa" : "Galeria"}
           </Link>
           <div className="flex gap-2">
             <button

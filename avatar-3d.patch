@@ -1,0 +1,562 @@
+diff --git a/vn-app-local/.env.local.example b/vn-app-local/.env.local.example
+index 30c9116..89e25d6 100644
+--- a/vn-app-local/.env.local.example
++++ b/vn-app-local/.env.local.example
+@@ -2,5 +2,5 @@
+ # Não é obrigatório — os valores abaixo já são o padrão do app.
+ 
+ VITE_OLLAMA_URL=http://localhost:11434
+-VITE_OLLAMA_MODEL=llama3.1
++VITE_OLLAMA_MODEL=llama3.2:3b
+ VITE_VOICE_URL=http://localhost:5055
+diff --git a/vn-app-local/package-lock.json b/vn-app-local/package-lock.json
+index 41fe7ab..e7d4332 100644
+--- a/vn-app-local/package-lock.json
++++ b/vn-app-local/package-lock.json
+@@ -8,6 +8,7 @@
+       "name": "visual-novel-ai-local",
+       "version": "0.0.0",
+       "dependencies": {
++        "@pixiv/three-vrm": "^3.6.1",
+         "@radix-ui/react-slot": "^1.1.2",
+         "@radix-ui/react-switch": "^1.1.3",
+         "class-variance-authority": "^0.7.1",
+@@ -854,6 +855,149 @@
+         "node": ">= 8"
+       }
+     },
++    "node_modules/@pixiv/three-vrm": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/three-vrm/-/three-vrm-3.6.1.tgz",
++      "integrity": "sha512-m0/KdQNOssvZG3qMdXh0j5RXKDAWrC8V5+jPcW2TtX/QlUSEPPKHtBDOHuS+CMV6UDu+lbQeEcvDvhenyLyv6g==",
++      "license": "MIT",
++      "dependencies": {
++        "@pixiv/three-vrm-core": "3.6.1",
++        "@pixiv/three-vrm-materials-hdr-emissive-multiplier": "3.6.1",
++        "@pixiv/three-vrm-materials-mtoon": "3.6.1",
++        "@pixiv/three-vrm-materials-v0compat": "3.6.1",
++        "@pixiv/three-vrm-node-constraint": "3.6.1",
++        "@pixiv/three-vrm-springbone": "3.6.1"
++      },
++      "peerDependencies": {
++        "three": ">=0.137"
++      }
++    },
++    "node_modules/@pixiv/three-vrm-core": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/three-vrm-core/-/three-vrm-core-3.6.1.tgz",
++      "integrity": "sha512-Eo+bEpXDuon9yfTzqZ3gEIidrxmBOxPksvCT8zgZBDBamziOY91h9EGD+uziRCCRyr4TMzJSwkJnQnLRRIx1HA==",
++      "license": "MIT",
++      "dependencies": {
++        "@pixiv/types-vrm-0.0": "3.6.1",
++        "@pixiv/types-vrmc-vrm-1.0": "3.6.1"
++      },
++      "peerDependencies": {
++        "three": ">=0.137"
++      }
++    },
++    "node_modules/@pixiv/three-vrm-materials-hdr-emissive-multiplier": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/three-vrm-materials-hdr-emissive-multiplier/-/three-vrm-materials-hdr-emissive-multiplier-3.6.1.tgz",
++      "integrity": "sha512-jB07U7iQa5+DkGXEHKs/qzdUMZVjcpJrvl/EXVgbELT7s/PZk5nfFsDWg10zhfTmjjTcSiyQt2+9qPilpx1xUw==",
++      "license": "MIT",
++      "dependencies": {
++        "@pixiv/types-vrmc-materials-hdr-emissive-multiplier-1.0": "3.6.1"
++      },
++      "peerDependencies": {
++        "three": ">=0.137"
++      }
++    },
++    "node_modules/@pixiv/three-vrm-materials-mtoon": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/three-vrm-materials-mtoon/-/three-vrm-materials-mtoon-3.6.1.tgz",
++      "integrity": "sha512-I1bEPVNGyVD8Cm0ugL+TMUWkHSepxSe4+3bIMIa/voU0NPbszh1l53THt20gzjNLe390ZLk6kpYklJtBdQnBEg==",
++      "license": "MIT",
++      "dependencies": {
++        "@pixiv/types-vrm-0.0": "3.6.1",
++        "@pixiv/types-vrmc-materials-mtoon-1.0": "3.6.1"
++      },
++      "peerDependencies": {
++        "three": ">=0.137"
++      }
++    },
++    "node_modules/@pixiv/three-vrm-materials-v0compat": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/three-vrm-materials-v0compat/-/three-vrm-materials-v0compat-3.6.1.tgz",
++      "integrity": "sha512-GMks+pQQ0QIf2oSLW+FmY6SkDGQqf13/yBtF7EwYnfuHEoJfICzu58hUuKF4TWZCwtHko9ZkQacJU4BvmxZk3w==",
++      "license": "MIT",
++      "dependencies": {
++        "@pixiv/types-vrm-0.0": "3.6.1",
++        "@pixiv/types-vrmc-materials-mtoon-1.0": "3.6.1"
++      },
++      "peerDependencies": {
++        "three": ">=0.137"
++      }
++    },
++    "node_modules/@pixiv/three-vrm-node-constraint": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/three-vrm-node-constraint/-/three-vrm-node-constraint-3.6.1.tgz",
++      "integrity": "sha512-79+oSNjNLxAchSXFtOaG5JUbBDWFNIJjzzLQphqlOKJs2A+uFENEz/bSX5ymGgy1z81B1q7MklFSItwxlsgHSA==",
++      "license": "MIT",
++      "dependencies": {
++        "@pixiv/types-vrmc-node-constraint-1.0": "3.6.1"
++      },
++      "peerDependencies": {
++        "three": ">=0.137"
++      }
++    },
++    "node_modules/@pixiv/three-vrm-springbone": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/three-vrm-springbone/-/three-vrm-springbone-3.6.1.tgz",
++      "integrity": "sha512-eS4d6mX21qqwg78p50s4nuHNXo/hGBPHEipikWXXX2hreV5SexXPlkQ4RB+xplQBJF8szi5Vw8RIMeSmM72h5Q==",
++      "license": "MIT",
++      "dependencies": {
++        "@pixiv/types-vrm-0.0": "3.6.1",
++        "@pixiv/types-vrmc-springbone-1.0": "3.6.1",
++        "@pixiv/types-vrmc-springbone-extended-collider-1.0": "3.6.1",
++        "@pixiv/types-vrmc-springbone-limit-1.0": "3.6.1"
++      },
++      "peerDependencies": {
++        "three": ">=0.137"
++      }
++    },
++    "node_modules/@pixiv/types-vrm-0.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrm-0.0/-/types-vrm-0.0-3.6.1.tgz",
++      "integrity": "sha512-pSXTASoT0w/NIVMm3Bif6FbWzTeb+XmoWVHPQaIm2s9F1t0cd+utN3oydwom05a06/Q56/+myWmYhIbdn5Lufg==",
++      "license": "MIT"
++    },
++    "node_modules/@pixiv/types-vrmc-materials-hdr-emissive-multiplier-1.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrmc-materials-hdr-emissive-multiplier-1.0/-/types-vrmc-materials-hdr-emissive-multiplier-1.0-3.6.1.tgz",
++      "integrity": "sha512-yYHBq9mAr9D2eJz7u1eUuK2vUf4+NM6hUDk3dPRCy7QrP6kG9altWCT2oZ6nB6PSf+nhBCgUrEGceF5tIJhSvQ==",
++      "license": "MIT"
++    },
++    "node_modules/@pixiv/types-vrmc-materials-mtoon-1.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrmc-materials-mtoon-1.0/-/types-vrmc-materials-mtoon-1.0-3.6.1.tgz",
++      "integrity": "sha512-1PADW5KdJWWFCin9CV90UPs3fu4CqjNfsaCbVceFlCwm/0vp+1PLBkTscJb+tO8+WhLWa1AxfqKadBoiWRP5mA==",
++      "license": "MIT"
++    },
++    "node_modules/@pixiv/types-vrmc-node-constraint-1.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrmc-node-constraint-1.0/-/types-vrmc-node-constraint-1.0-3.6.1.tgz",
++      "integrity": "sha512-P9ymV69uluF2VcncDpv737IWkiEXGMJYyWwselVdHZxYc2rHbiYgKCHNwfxJRxwuqF18sQQQdlfmIzpVVHzdQw==",
++      "license": "MIT"
++    },
++    "node_modules/@pixiv/types-vrmc-springbone-1.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrmc-springbone-1.0/-/types-vrmc-springbone-1.0-3.6.1.tgz",
++      "integrity": "sha512-8Je7qq/uFUrymlTrKH6RGK//d0OvNBwR7mWI0YOCztzaW6CXxZ6T2BPx/K2fgbbl1PkqZ5tM7WxAod6Axm2tgA==",
++      "license": "MIT"
++    },
++    "node_modules/@pixiv/types-vrmc-springbone-extended-collider-1.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrmc-springbone-extended-collider-1.0/-/types-vrmc-springbone-extended-collider-1.0-3.6.1.tgz",
++      "integrity": "sha512-7SKLiiDA+BkDNsoJDBh/Ay62vyuwBH1ehl00UwBsXjdCcJIIrf5gMDSW0jdPzu7hVwBNrNyFjlreDGLzrK+8XQ==",
++      "license": "MIT"
++    },
++    "node_modules/@pixiv/types-vrmc-springbone-limit-1.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrmc-springbone-limit-1.0/-/types-vrmc-springbone-limit-1.0-3.6.1.tgz",
++      "integrity": "sha512-yQ2AwRLgNL/KxPsxq4noGdLDHgS8eVoyTtkgh7eC5p/Ao3YeuMG3b8I5M4RO1Bg9Ffl/LYnldsNyPxAcKoskBg==",
++      "license": "MIT"
++    },
++    "node_modules/@pixiv/types-vrmc-vrm-1.0": {
++      "version": "3.6.1",
++      "resolved": "https://registry.npmjs.org/@pixiv/types-vrmc-vrm-1.0/-/types-vrmc-vrm-1.0-3.6.1.tgz",
++      "integrity": "sha512-uV1gxRI0IzGdz0eHWjgVHFl6q+NoAHi6OU1nllaY7k7b4tbr7WQ7FVwRwFzqOfxwnJK0aC1V3NiMZ6Bd6USEQA==",
++      "license": "MIT"
++    },
+     "node_modules/@radix-ui/primitive": {
+       "version": "1.1.7",
+       "resolved": "https://registry.npmjs.org/@radix-ui/primitive/-/primitive-1.1.7.tgz",
+diff --git a/vn-app-local/package.json b/vn-app-local/package.json
+index ef0abbb..a4495ce 100644
+--- a/vn-app-local/package.json
++++ b/vn-app-local/package.json
+@@ -9,6 +9,7 @@
+     "preview": "vite preview"
+   },
+   "dependencies": {
++    "@pixiv/three-vrm": "^3.6.1",
+     "@radix-ui/react-slot": "^1.1.2",
+     "@radix-ui/react-switch": "^1.1.3",
+     "class-variance-authority": "^0.7.1",
+diff --git a/vn-app-local/src/components/vn/VrmAvatar.jsx b/vn-app-local/src/components/vn/VrmAvatar.jsx
+new file mode 100644
+index 0000000..4366410
+--- /dev/null
++++ b/vn-app-local/src/components/vn/VrmAvatar.jsx
+@@ -0,0 +1,167 @@
++import React, { useEffect, useRef } from "react";
++import * as THREE from "three";
++import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
++import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
++import { getVrm } from "@/lib/vrmStore";
++import { getVoiceMetrics } from "@/lib/speech";
++
++// Emoção do app -> expressão padrão do VRM.
++const EXPRESSIONS = {
++  feliz: "happy",
++  triste: "sad",
++  bravo: "angry",
++  surpreso: "surprised",
++  envergonhado: "relaxed",
++};
++const VOWELS = ["aa", "ih", "ou", "ee", "oh"];
++const FRAME = 1 / 30; // 30 fps poupa GPU integrada
++
++export default function VrmAvatar({ vrmId, emotion = "neutro", talkMode = "off", thinking = false, onError }) {
++  const mountRef = useRef(null);
++  // O laço de animação lê sempre os valores atuais sem recarregar o modelo.
++  const state = useRef({});
++  state.current = { emotion, talkMode, thinking, onError };
++
++  useEffect(() => {
++    const mount = mountRef.current;
++    let renderer;
++    try {
++      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
++    } catch (err) {
++      state.current.onError?.(err);
++      return undefined;
++    }
++    renderer.setPixelRatio(1);
++    mount.appendChild(renderer.domElement);
++
++    const scene = new THREE.Scene();
++    const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 20);
++    const light = new THREE.DirectionalLight(0xffffff, 2);
++    light.position.set(1, 1.5, 2);
++    scene.add(light, new THREE.AmbientLight(0xffffff, 1));
++    const lookTarget = new THREE.Object3D();
++
++    const resize = () => {
++      const { clientWidth: w, clientHeight: h } = mount;
++      if (!w || !h) return;
++      renderer.setSize(w, h);
++      camera.aspect = w / h;
++      camera.updateProjectionMatrix();
++    };
++    resize();
++    window.addEventListener("resize", resize);
++
++    let vrm = null;
++    let disposed = false;
++    const fail = (err) => { if (!disposed) state.current.onError?.(err); };
++
++    (async () => {
++      const file = await getVrm(vrmId);
++      if (!file) throw new Error("Arquivo VRM não encontrado neste navegador.");
++      const loader = new GLTFLoader();
++      loader.register((parser) => new VRMLoaderPlugin(parser));
++      const gltf = await loader.parseAsync(await file.arrayBuffer(), "");
++      const loaded = gltf.userData.vrm;
++      if (!loaded) throw new Error("Esse arquivo não é um VRM válido.");
++      if (disposed) { VRMUtils.deepDispose(loaded.scene); return; }
++      VRMUtils.rotateVRM0(loaded);
++      loaded.scene.traverse((o) => { o.frustumCulled = false; });
++      scene.add(loaded.scene);
++      loaded.scene.updateMatrixWorld(true);
++      // Enquadra da cintura para cima, a partir da altura da cabeça.
++      const head = loaded.humanoid.getNormalizedBoneNode("head");
++      const headY = head.getWorldPosition(new THREE.Vector3()).y;
++      camera.position.set(0, headY - 0.18, 2.2);
++      camera.lookAt(0, headY - 0.18, 0);
++      lookTarget.position.copy(camera.position);
++      if (loaded.lookAt) loaded.lookAt.target = lookTarget;
++      vrm = loaded;
++    })().catch(fail);
++
++    const current = {}; // pesos suavizados das expressões
++    const ease = (name, target, dt, speed = 12) => {
++      current[name] = THREE.MathUtils.damp(current[name] || 0, target, speed, dt);
++      vrm.expressionManager?.setValue(name, current[name]);
++    };
++
++    const clock = new THREE.Clock();
++    let raf;
++    let acc = 0;
++    let t = 0;
++    let nextBlink = 2;
++    let nextShape = 0;
++    let shape = { name: "aa", open: 0 };
++
++    const animate = () => {
++      raf = requestAnimationFrame(animate);
++      acc += clock.getDelta();
++      if (acc < FRAME || !vrm) return;
++      const dt = Math.min(acc, 0.1);
++      acc = 0;
++      t += dt;
++      const { emotion: emo, talkMode: mode, thinking: pondering } = state.current;
++
++      // Braços abaixados (o modelo vem em pose T), respiração e cabeça.
++      const sign = vrm.meta?.metaVersion === "0" ? -1 : 1;
++      const bone = (n) => vrm.humanoid.getNormalizedBoneNode(n);
++      const breath = Math.sin(t * 1.6);
++      const armZ = 1.25 + breath * 0.015;
++      if (bone("leftUpperArm")) bone("leftUpperArm").rotation.z = -armZ * sign;
++      if (bone("rightUpperArm")) bone("rightUpperArm").rotation.z = armZ * sign;
++      if (bone("spine")) bone("spine").rotation.x = breath * 0.012 * sign;
++      const head = bone("head");
++      const shy = emo === "envergonhado" || emo === "triste";
++      head.rotation.x = THREE.MathUtils.damp(head.rotation.x, (shy ? 0.16 : 0) * sign, 4, dt);
++      head.rotation.y = Math.sin(t * 0.55) * 0.07 + (mode !== "off" ? Math.sin(t * 2.3) * 0.03 : 0);
++      head.rotation.z = THREE.MathUtils.damp(head.rotation.z, pondering ? 0.1 : Math.sin(t * 0.37) * 0.025, 4, dt);
++
++      // Boca
++      let mouth = { name: "aa", open: 0 };
++      if (mode === "audio") {
++        const { level, bright, viseme } = getVoiceMetrics();
++        if (viseme) {
++          const name = viseme.wid > 0.4 ? "ih" : viseme.wid < -0.4 ? "ou" : "aa";
++          mouth = { name, open: viseme.open };
++        } else {
++          mouth = { name: bright > 0.55 ? "ee" : bright < 0.3 ? "oh" : "aa", open: level };
++        }
++      } else if (mode === "synthetic") {
++        if (t > nextShape) {
++          nextShape = t + 0.09 + Math.random() * 0.08;
++          shape = { name: VOWELS[Math.floor(Math.random() * VOWELS.length)], open: Math.random() * 0.8 };
++        }
++        mouth = shape;
++      }
++      for (const v of VOWELS) ease(v, v === mouth.name ? mouth.open : 0, dt, 22);
++
++      // Expressão e piscada
++      for (const [key, name] of Object.entries(EXPRESSIONS)) ease(name, key === emo ? 0.75 : 0, dt, 6);
++      if (t > nextBlink + 0.16) nextBlink = t + 2 + Math.random() * 3;
++      const blink = t > nextBlink ? Math.sin(((t - nextBlink) / 0.16) * Math.PI) : 0;
++      // Olhos já fechados pelo sorriso não precisam piscar.
++      vrm.expressionManager?.setValue("blink", emo === "feliz" ? 0 : Math.max(0, blink));
++
++      vrm.update(dt);
++      renderer.render(scene, camera);
++    };
++    animate();
++
++    return () => {
++      disposed = true;
++      cancelAnimationFrame(raf);
++      window.removeEventListener("resize", resize);
++      if (vrm) VRMUtils.deepDispose(vrm.scene);
++      renderer.dispose();
++      renderer.forceContextLoss();
++      renderer.domElement.remove();
++    };
++  }, [vrmId]);
++
++  return (
++    <div
++      ref={mountRef}
++      className="absolute bottom-[18%] left-1/2 -translate-x-1/2 pointer-events-none select-none"
++      style={{ width: "min(46vh, 340px)", height: "min(72vh, 560px)" }}
++    />
++  );
++}
+diff --git a/vn-app-local/src/lib/ollama.js b/vn-app-local/src/lib/ollama.js
+index 0354836..7b632df 100644
+--- a/vn-app-local/src/lib/ollama.js
++++ b/vn-app-local/src/lib/ollama.js
+@@ -12,7 +12,7 @@
+ // Pode trocar o modelo/URL via .env.local (VITE_OLLAMA_URL, VITE_OLLAMA_MODEL).
+ 
+ const OLLAMA_URL = import.meta.env.VITE_OLLAMA_URL || "http://localhost:11434";
+-const OLLAMA_MODEL = import.meta.env.VITE_OLLAMA_MODEL || "llama3.1";
++const OLLAMA_MODEL = import.meta.env.VITE_OLLAMA_MODEL || "llama3.2:3b";
+ 
+ // Mantém o modelo carregado na memória por mais tempo entre mensagens
+ // (o padrão do Ollama é 5 minutos) — evita o delay de recarregar o modelo
+@@ -83,6 +83,15 @@ export async function invokeLLMStream(prompt, onChunk) {
+   return full.trim();
+ }
+ 
++/** Sem prompt, o Ollama só carrega o modelo na memória. */
++export function warmUpModel() {
++  fetch(`${OLLAMA_URL}/api/generate`, {
++    method: "POST",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify({ model: OLLAMA_MODEL, keep_alive: KEEP_ALIVE }),
++  }).catch(() => {}); // o erro de verdade aparece ao enviar a mensagem
++}
++
+ /** Versão sem streaming (espera a resposta inteira antes de retornar). */
+ export async function invokeLLM(prompt) {
+   return invokeLLMStream(prompt, undefined);
+diff --git a/vn-app-local/src/lib/vrmStore.js b/vn-app-local/src/lib/vrmStore.js
+new file mode 100644
+index 0000000..0a0b68f
+--- /dev/null
++++ b/vn-app-local/src/lib/vrmStore.js
+@@ -0,0 +1,32 @@
++// Arquivos .vrm têm vários MB e não cabem no localStorage (~5 MB),
++// por isso ficam no IndexedDB do navegador.
++const DB_NAME = "vn_local_files";
++const STORE = "vrm";
++
++function open() {
++  return new Promise((resolve, reject) => {
++    const req = indexedDB.open(DB_NAME, 1);
++    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
++    req.onsuccess = () => resolve(req.result);
++    req.onerror = () => reject(req.error);
++  });
++}
++
++async function run(mode, action) {
++  const db = await open();
++  return new Promise((resolve, reject) => {
++    const tx = db.transaction(STORE, mode);
++    const req = action(tx.objectStore(STORE));
++    tx.oncomplete = () => { db.close(); resolve(req.result); };
++    tx.onabort = () => { db.close(); reject(tx.error); };
++  });
++}
++
++export async function saveVrm(file) {
++  const id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
++  await run("readwrite", (s) => s.put(file, id));
++  return id;
++}
++
++export const getVrm = (id) => run("readonly", (s) => s.get(id));
++export const deleteVrm = (id) => run("readwrite", (s) => s.delete(id));
+diff --git a/vn-app-local/src/pages/Editor.jsx b/vn-app-local/src/pages/Editor.jsx
+index 1b13663..25e716c 100644
+--- a/vn-app-local/src/pages/Editor.jsx
++++ b/vn-app-local/src/pages/Editor.jsx
+@@ -1,6 +1,7 @@
+ import React, { useEffect, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+ import { Character } from "@/lib/localdb";
++import { saveVrm, deleteVrm } from "@/lib/vrmStore";
+ import AvatarGenerator from "@/components/vn/AvatarGenerator";
+ import VoicePicker from "@/components/vn/VoicePicker";
+ import SceneryPicker, { SCENES } from "@/components/vn/SceneryPicker";
+@@ -31,7 +32,9 @@ export default function Editor() {
+     avatar_url: "",
+     avatar_face: null,
+     voice: "river",
+-    voice_enabled: true,
++    voice_enabled: false,
++    vrm_id: "",
++    vrm_name: "",
+     talking_video_enabled: false,
+     scene_url: SCENES[0].url,
+     scene_name: SCENES[0].name,
+@@ -44,6 +47,17 @@ export default function Editor() {
+ 
+   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+ 
++  const uploadVrm = async (e) => {
++    const file = e.target.files?.[0];
++    e.target.value = "";
++    if (!file) return;
++    try {
++      set({ vrm_id: await saveVrm(file), vrm_name: file.name });
++    } catch {
++      window.alert("Não consegui guardar o arquivo VRM no navegador.");
++    }
++  };
++
+   const save = async () => {
+     if (!form.name.trim() || !form.persona.trim()) return;
+     setSaving(true);
+@@ -55,6 +69,8 @@ export default function Editor() {
+       avatar_face: form.avatar_face,
+       voice: form.voice,
+       voice_enabled: form.voice_enabled,
++      vrm_id: form.vrm_id,
++      vrm_name: form.vrm_name,
+       talking_video_enabled: form.talking_video_enabled,
+       scene_url: form.scene_url,
+       scene_name: form.scene_name,
+@@ -66,6 +82,7 @@ export default function Editor() {
+   };
+ 
+   const remove = async () => {
++    if (form.vrm_id) await deleteVrm(form.vrm_id).catch(() => {});
+     await Character.delete(id);
+     navigate("/");
+   };
+@@ -111,6 +128,23 @@ export default function Editor() {
+             />
+           </Section>
+ 
++          <Section title="Avatar 3D (opcional)" hint="Arquivo .vrm, que pode ser criado de graça no VRoid Studio. Quando enviado, substitui a imagem na cena.">
++            <div className="flex flex-wrap items-center gap-3">
++              <label className="cursor-pointer rounded-md bg-white/5 px-4 py-2 text-sm text-white/70 ring-1 ring-white/10 hover:bg-white/10">
++                Enviar .vrm
++                <input type="file" accept=".vrm" onChange={uploadVrm} className="hidden" />
++              </label>
++              {form.vrm_id && (
++                <>
++                  <span className="text-sm text-white/60">{form.vrm_name}</span>
++                  <button type="button" onClick={() => set({ vrm_id: "", vrm_name: "" })} className="text-sm text-white/40 hover:text-red-400">
++                    Remover
++                  </button>
++                </>
++              )}
++            </div>
++          </Section>
++
+           <Section title="Voz" hint="Usa Kokoro local com uma voz genérica em português. Os pesos precisam ser baixados uma vez; Edge TTS é uma opção online.">
+             <VoicePicker value={form.voice} onChange={(voice) => set({ voice })} />
+             <div className="flex items-center gap-3 pt-2">
+diff --git a/vn-app-local/src/pages/Novel.jsx b/vn-app-local/src/pages/Novel.jsx
+index 9b83910..2dbcb58 100644
+--- a/vn-app-local/src/pages/Novel.jsx
++++ b/vn-app-local/src/pages/Novel.jsx
+@@ -1,7 +1,7 @@
+-import React, { useEffect, useRef, useState } from "react";
++import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+ import { Link } from "react-router-dom";
+ import { Character, Message } from "@/lib/localdb";
+-import { invokeLLMStream } from "@/lib/ollama";
++import { invokeLLMStream, warmUpModel } from "@/lib/ollama";
+ import { speak, stopSpeaking } from "@/lib/speech";
+ import { parseEmotionReply, guessEmotion } from "@/lib/emotion";
+ import { Image } from "@/components/ui/image";
+@@ -11,6 +11,9 @@ import { Input } from "@/components/ui/input";
+ import { Button } from "@/components/ui/button";
+ import { ArrowLeft, Pencil, Send, Loader2, History } from "lucide-react";
+ 
++// Carregado só quando o personagem tem modelo 3D.
++const VrmAvatar = lazy(() => import("@/components/vn/VrmAvatar"));
++
+ export default function Novel() {
+   const id = new URLSearchParams(window.location.search).get("id");
+   const [character, setCharacter] = useState(null);
+@@ -25,6 +28,10 @@ export default function Novel() {
+   const [renderingVideo, setRenderingVideo] = useState(false);
+   const [videoNeedsClick, setVideoNeedsClick] = useState(false);
+   const talkingVideoRef = useRef(null);
++  const [vrmFailed, setVrmFailed] = useState(false);
++
++  // Carrega o modelo do Ollama já na abertura, para a 1ª resposta não esperar.
++  useEffect(() => { warmUpModel(); }, []);
+ 
+   useEffect(() => {
+     if (!id) return;
+@@ -174,6 +181,19 @@ ${character.name}:`,
+             >Reproduzir resposta</button>
+           )}
+         </div>
++      ) : character.vrm_id && !vrmFailed ? (
++        <Suspense fallback={null}>
++          <VrmAvatar
++            vrmId={character.vrm_id}
++            emotion={emotion}
++            talkMode={talkMode}
++            thinking={waiting || renderingVideo}
++            onError={(err) => {
++              setVrmFailed(true);
++              setError(err.message || "Falha ao abrir o avatar 3D.");
++            }}
++          />
++        </Suspense>
+       ) : (
+         <AnimatedCharacter
+           avatarUrl={character.avatar_url}

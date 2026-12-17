@@ -32,7 +32,13 @@ export default function Home() {
           </Link>
         </header>
 
-        <Link to="/test-3d" className="mt-10 flex max-w-xl items-center gap-5 overflow-hidden rounded-3xl border border-indigo-300/20 bg-white/[0.04] p-3 transition hover:bg-white/[0.08]">
+        <Link to="/mapa" className="mt-10 block max-w-xl rounded-3xl border border-fuchsia-300/20 bg-white/[0.04] p-5 transition hover:bg-white/[0.08]">
+          <span className="block text-xs uppercase tracking-[0.25em] text-fuchsia-200/60">Explorar</span>
+          <span className="mt-1 block text-xl font-medium">Mapa 3D</span>
+          <span className="mt-1 block text-sm text-white/45">Ande pela escola e converse com os personagens</span>
+        </Link>
+
+        <Link to="/test-3d" className="mt-4 flex max-w-xl items-center gap-5 overflow-hidden rounded-3xl border border-indigo-300/20 bg-white/[0.04] p-3 transition hover:bg-white/[0.08]">
           <img src="/avatars/test-3d-cutout.png" alt="Prévia do avatar Teste 3D" className="h-24 w-20 rounded-2xl bg-black/20 object-cover object-top" />
           <span>
             <span className="block text-xs uppercase tracking-[0.25em] text-indigo-200/60">Experimento</span>
