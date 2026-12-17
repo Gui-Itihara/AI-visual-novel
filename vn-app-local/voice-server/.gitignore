@@ -1,0 +1,11 @@
+# Modelo Kokoro hospedado no Hugging Face
+models/kokoro-v1.0.onnx
+
+# Arquivos temporários de teste
+test-*.wav
+
+# Configuração local com caminhos pessoais
+start-local.private.ps1
+
+# Vídeos locais usados como fontes do MuseTalk
+videos/
