@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { getVrm } from "@/lib/vrmStore";
 import { getVoiceMetrics } from "@/lib/speech";
@@ -31,14 +32,23 @@ export default function VrmAvatar({ vrmId, emotion = "neutro", talkMode = "off",
       state.current.onError?.(err);
       return undefined;
     }
-    renderer.setPixelRatio(1);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
+    renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure=1.1;
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 20);
-    const light = new THREE.DirectionalLight(0xffffff, 2);
-    light.position.set(1, 1.5, 2);
-    scene.add(light, new THREE.AmbientLight(0xffffff, 1));
+    scene.environmentIntensity=.85;
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
+    const light = new THREE.DirectionalLight(0xffead6, 2.5);
+    light.position.set(-2, 3, 4);
+    const fill=new THREE.DirectionalLight(0xcbdcff,1.25);fill.position.set(3,1.5,2);
+    const rim=new THREE.DirectionalLight(0xffd9b0,2);rim.position.set(-1,3,-3);
+    scene.add(light,fill,rim,new THREE.HemisphereLight(0xfff4e8,0x777b87,1.05));
+    const pmrem=new THREE.PMREMGenerator(renderer);
+    const environment=pmrem.fromScene(new RoomEnvironment(),.04).texture;
+    scene.environment=environment;
     const lookTarget = new THREE.Object3D();
 
     const resize = () => {
@@ -65,14 +75,21 @@ export default function VrmAvatar({ vrmId, emotion = "neutro", talkMode = "off",
       if (!loaded) throw new Error("Esse arquivo não é um VRM válido.");
       if (disposed) { VRMUtils.deepDispose(loaded.scene); return; }
       VRMUtils.rotateVRM0(loaded);
-      loaded.scene.traverse((o) => { o.frustumCulled = false; });
+      loaded.scene.traverse((o) => {
+        o.frustumCulled = false;
+        if(o.isMesh){const materials=Array.isArray(o.material)?o.material:[o.material];for(const material of materials)if(material?.isMeshStandardMaterial){material.envMapIntensity=.8;material.needsUpdate=true;}}
+      });
       scene.add(loaded.scene);
       loaded.scene.updateMatrixWorld(true);
       // Enquadra da cintura para cima, a partir da altura da cabeça.
-      const head = loaded.humanoid.getNormalizedBoneNode("head");
-      const headY = head.getWorldPosition(new THREE.Vector3()).y;
-      camera.position.set(0, headY - 0.18, 2.2);
-      camera.lookAt(0, headY - 0.18, 0);
+      const bounds=new THREE.Box3().setFromObject(loaded.scene);
+      const size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
+      const height=size.y||1.7;
+      const verticalDistance=height/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)))*1.12;
+      const horizontalDistance=size.x/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*Math.max(camera.aspect,.55))*1.12;
+      const distance=Math.max(verticalDistance,horizontalDistance,3.5);
+      camera.position.set(center.x,center.y+height*.015,bounds.max.z+distance);
+      camera.lookAt(center.x,center.y+height*.015,center.z);
       lookTarget.position.copy(camera.position);
       if (loaded.lookAt) loaded.lookAt.target = lookTarget;
       vrm = loaded;
@@ -151,6 +168,7 @@ export default function VrmAvatar({ vrmId, emotion = "neutro", talkMode = "off",
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
       if (vrm) VRMUtils.deepDispose(vrm.scene);
+      environment.dispose();pmrem.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
@@ -160,8 +178,8 @@ export default function VrmAvatar({ vrmId, emotion = "neutro", talkMode = "off",
   return (
     <div
       ref={mountRef}
-      className="absolute bottom-[18%] left-1/2 -translate-x-1/2 pointer-events-none select-none"
-      style={{ width: "min(46vh, 340px)", height: "min(72vh, 560px)" }}
+      className="absolute bottom-[16%] left-1/2 -translate-x-1/2 pointer-events-none select-none"
+      style={{ width: "min(55vh, 410px)", height: "min(78vh, 650px)" }}
     />
   );
 }

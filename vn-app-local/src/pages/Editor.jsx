@@ -35,6 +35,8 @@ export default function Editor() {
     voice_enabled: false,
     vrm_id: "",
     vrm_name: "",
+    map_vrm_id: "",
+    map_vrm_name: "",
     talking_video_enabled: false,
     scene_url: SCENES[0].url,
     scene_name: SCENES[0].name,
@@ -58,6 +60,24 @@ export default function Editor() {
     }
   };
 
+  const uploadMapVrm = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const map_vrm_id = await saveVrm(file);
+      if (form.map_vrm_id && form.map_vrm_id !== form.vrm_id) await deleteVrm(form.map_vrm_id).catch(() => {});
+      set({ map_vrm_id, map_vrm_name: file.name });
+    } catch {
+      window.alert("Não consegui guardar o arquivo VRM do mapa no navegador.");
+    }
+  };
+
+  const removeMapVrm = async () => {
+    if (form.map_vrm_id && form.map_vrm_id !== form.vrm_id) await deleteVrm(form.map_vrm_id).catch(() => {});
+    set({ map_vrm_id: "", map_vrm_name: "" });
+  };
+
   const save = async () => {
     if (!form.name.trim() || !form.persona.trim()) return;
     setSaving(true);
@@ -71,6 +91,8 @@ export default function Editor() {
       voice_enabled: form.voice_enabled,
       vrm_id: form.vrm_id,
       vrm_name: form.vrm_name,
+      map_vrm_id: form.map_vrm_id,
+      map_vrm_name: form.map_vrm_name,
       talking_video_enabled: form.talking_video_enabled,
       scene_url: form.scene_url,
       scene_name: form.scene_name,
@@ -83,6 +105,7 @@ export default function Editor() {
 
   const remove = async () => {
     if (form.vrm_id) await deleteVrm(form.vrm_id).catch(() => {});
+    if (form.map_vrm_id && form.map_vrm_id !== form.vrm_id) await deleteVrm(form.map_vrm_id).catch(() => {});
     await Character.delete(id);
     navigate("/");
   };
@@ -145,6 +168,20 @@ export default function Editor() {
             </div>
           </Section>
 
+          <Section title="Modelo 3D do mapa" hint="VRM ou GLB rigado, separado do avatar da visual novel; enviar aqui não altera a imagem nem o modelo usado na cena.">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="cursor-pointer rounded-md bg-white/5 px-4 py-2 text-sm text-white/70 ring-1 ring-white/10 hover:bg-white/10">
+                Enviar VRM/GLB para o mapa
+                <input type="file" accept=".vrm,.glb,model/gltf-binary" onChange={uploadMapVrm} className="hidden" />
+              </label>
+              {form.map_vrm_id ? (
+                <>
+                  <span className="text-sm text-white/60">{form.map_vrm_name}</span>
+                  <button type="button" onClick={removeMapVrm} className="text-sm text-white/40 hover:text-red-400">Remover</button>
+                </>
+              ) : <span className="text-sm text-white/40">Usando o avatar 3D existente ou o modelo padrão do mapa.</span>}
+            </div>
+          </Section>
           <Section title="Voz" hint="Usa Kokoro local com uma voz genérica em português. Os pesos precisam ser baixados uma vez; Edge TTS é uma opção online.">
             <VoicePicker value={form.voice} onChange={(voice) => set({ voice })} />
             <div className="flex items-center gap-3 pt-2">

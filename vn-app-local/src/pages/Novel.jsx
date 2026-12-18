@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Character, Message } from "@/lib/localdb";
 import { invokeLLMStream, warmUpModel } from "@/lib/ollama";
 import { speak, stopSpeaking } from "@/lib/speech";
@@ -13,11 +13,14 @@ import { ArrowLeft, Pencil, Send, Loader2, History } from "lucide-react";
 
 // Carregado só quando o personagem tem modelo 3D.
 const VrmAvatar = lazy(() => import("@/components/vn/VrmAvatar"));
+const MAP_SCENE_KEY="vn_map_scene_snapshot";
 
 export default function Novel() {
+  const routerLocation=useLocation();
   const params = new URLSearchParams(window.location.search);
   const id = params.get("id");
   const fromMap = params.get("from") === "mapa";
+  const place = params.get("place") || "";
   const [character, setCharacter] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -31,6 +34,7 @@ export default function Novel() {
   const [videoNeedsClick, setVideoNeedsClick] = useState(false);
   const talkingVideoRef = useRef(null);
   const [vrmFailed, setVrmFailed] = useState(false);
+  const [savedMapScene]=useState(()=>{try{return sessionStorage.getItem(MAP_SCENE_KEY)||"";}catch{return "";}});
 
   // Carrega o modelo do Ollama já na abertura, para a 1ª resposta não esperar.
   useEffect(() => { warmUpModel(); }, []);
@@ -65,6 +69,7 @@ export default function Novel() {
   // streaming a última fala começa com content: "" e não deve cair de
   // volta pro greeting nesse instante.
   const line = last ? last.content : character?.greeting || "";
+  const sceneImage = character && fromMap ? (routerLocation.state?.mapScene ?? savedMapScene) : character?.scene_url;
 
   // Enquanto o modelo ainda não mandou a primeira palavra, o personagem
   // fica em pose de "escutando/pensando".
@@ -114,7 +119,7 @@ export default function Novel() {
     try {
       const reply = await invokeLLMStream(
         `Você é ${character.name}, um personagem de visual novel. Personalidade: ${character.persona}
-Cenário atual: ${character.scene_name || "indefinido"}.
+Cenário atual: ${fromMap && place ? place : character.scene_name || "indefinido"}.
 Regras da resposta:
 1. Comece SEMPRE com UMA tag de emoção entre colchetes, escolhendo exatamente uma destas: [neutro] [feliz] [triste] [bravo] [surpreso] [envergonhado]. A tag deve refletir a reação do personagem ao que o Jogador acabou de dizer.
 2. Depois da tag, responda em português, em primeira pessoa, com 1 a 3 frases naturais e imersivas, mantendo sempre o personagem. Não use asteriscos nem descrições narrativas longas.
@@ -159,8 +164,8 @@ ${character.name}:`,
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#080711]">
       {/* Background scene */}
-      {character.scene_url && (
-        <Image src={character.scene_url} alt={character.scene_name} className="absolute inset-0 h-full w-full" fittingType="fill" />
+      {sceneImage && (
+        <Image src={sceneImage} alt={fromMap && place ? place : character.scene_name} className="absolute inset-0 h-full w-full" fittingType="fill" />
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/30" />
 

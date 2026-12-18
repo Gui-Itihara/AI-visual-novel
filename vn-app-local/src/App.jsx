@@ -7,6 +7,7 @@ import Editor from '@/pages/Editor';
 import Novel from '@/pages/Novel';
 import Avatar3DTest from '@/pages/Avatar3DTest';
 import Mapa from '@/pages/Mapa';
+import AvatarPreview from '@/pages/AvatarPreview';
 
 function App() {
   return (
@@ -18,6 +19,7 @@ function App() {
         <Route path="/editor" element={<Editor />} />
         <Route path="/novel" element={<Novel />} />
         <Route path="/mapa" element={<Mapa />} />
+        <Route path="/avatar-preview" element={<AvatarPreview />} />
         <Route path="*" element={<PageNotFound />} />
       </Routes>
     </Router>
