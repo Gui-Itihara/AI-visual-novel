@@ -1,0 +1,4 @@
+HSRD-100 by Digital Reality Lab (www.digitalrealitylab.com), licensed under CC BY 4.0.
+This modified version uses the HSR0042-Body-002 LOD2 scan, imported from OBJ and exported as a textured GLB for a Three.js prototype.
+Source dataset: https://huggingface.co/datasets/digitalrealitylab/HSRD-100
+License: https://creativecommons.org/licenses/by/4.0/

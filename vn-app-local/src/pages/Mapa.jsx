@@ -7,6 +7,8 @@ import { Character } from "@/lib/localdb";
 import { getVrm } from "@/lib/vrmStore";
 import { LAYOUT, CELL, ROOM_NAMES, isWall, findCell } from "@/lib/mapLayout";
 import { createAvatarModel } from "@/lib/avatarModel3d";
+import { createAvatarLocomotion } from "@/lib/avatarLocomotion";
+import { applyCustomization, loadPlayerCustomization, normalizeCustomization } from "@/lib/avatarCustomization";
 
 const EYE = 1.55;
 const SPEED = 3.2; // m/s
@@ -138,6 +140,23 @@ const placeAt=(pos)=>{
   return ROOM_NAMES.find(([c0,c1,r0,r1])=>col>=c0&&col<=c1&&row>=r0&&row<=r1)?.[4]||"Avenida da Escola";
 };
 
+function disposeSceneResources(root) {
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+  root?.traverse((object) => {
+    if (object.geometry) geometries.add(object.geometry);
+    for (const material of (Array.isArray(object.material) ? object.material : [object.material])) {
+      if (!material) continue;
+      materials.add(material);
+      for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
+    }
+  });
+  textures.forEach((texture) => texture.dispose());
+  materials.forEach((material) => material.dispose());
+  geometries.forEach((geometry) => geometry.dispose());
+}
+
 export default function Mapa() {
   const navigate = useNavigate();
   const mountRef = useRef(null);
@@ -145,12 +164,19 @@ export default function Mapa() {
   const nearRef = useRef(null);
   const nearPlaceRef = useRef("");
   const snapshotRef = useRef(null);
+  const playerAvatarLoaderRef = useRef(null);
+  const playerAvatarVariantRef = useRef("production");
   const [characters, setCharacters] = useState(null);
   const [near, setNear] = useState(null);
   const [room, setRoom] = useState("");
   const [error, setError] = useState("");
   const [topView, setTopView] = useState(false);
   const topViewRef = useRef(false);
+  const [thirdPerson, setThirdPerson] = useState(false);
+  const thirdPersonRef = useRef(false);
+  const [playerAvatarVariant, setPlayerAvatarVariant] = useState(() => loadPlayerCustomization().modelId);
+  const [playerAvatarLoading, setPlayerAvatarLoading] = useState(false);
+  const [playerAvatarError, setPlayerAvatarError] = useState("");
   const [relationships, setRelationships] = useState(() => {
     try { return JSON.parse(localStorage.getItem(REL_KEY) || "{}"); } catch { return {}; }
   });
@@ -158,6 +184,7 @@ export default function Mapa() {
 
   useEffect(() => { localStorage.setItem(REL_KEY, JSON.stringify(relationships)); }, [relationships]);
   useEffect(() => { topViewRef.current = topView; }, [topView]);
+  useEffect(() => { thirdPersonRef.current = thirdPerson; }, [thirdPerson]);
 
   useEffect(() => {
     Character.list().then(setCharacters);
@@ -482,6 +509,9 @@ export default function Mapa() {
       const show = (tex) => {
         if (disposed) { tex?.dispose(); return; }
         person.body = createAvatarModel(character.name, tex, character.avatar_face);
+        const appearance = normalizeCustomization(character.avatar_customization, "production");
+        applyCustomization(person.body, appearance, "production");
+        person.body.scale.setScalar(appearance.scale);
         person.body.position.set(pos.x,0,pos.z);
         scene.add(person.body);
         tex?.dispose();
@@ -499,8 +529,10 @@ export default function Mapa() {
           if(!model)throw new Error("Modelo 3D invalido");
           if(disposed){if(vrm)vrmApi.VRMUtils.deepDispose(model);return;}
           if(vrm)vrmApi.VRMUtils.rotateVRM0(vrm);
+          const appearance=normalizeCustomization(character.avatar_customization,vrm?"vrm":"production");
+          applyCustomization(model,appearance,vrm?"vrm":"production");
           model.traverse((object)=>{object.frustumCulled=false;});model.updateMatrixWorld(true);
-          const bounds=new THREE.Box3().setFromObject(model),height=bounds.getSize(new THREE.Vector3()).y||1.7,scale=1.78/height;
+          const bounds=new THREE.Box3().setFromObject(model),height=bounds.getSize(new THREE.Vector3()).y||1.7,scale=1.78/height*appearance.scale;
           const root=new THREE.Group();root.add(model);root.scale.setScalar(scale);root.position.set(pos.x,-bounds.min.y*scale,pos.z);root.rotation.y=Math.PI;
           person.body=root;person.vrm=vrm||null;person.gltfModel=vrm?null:model;person.walkCycle=Math.random()*Math.PI*2;
           person.boneRest={};
@@ -524,7 +556,86 @@ export default function Mapa() {
     resize();
 
     const player = loadSaved();
+    const previewRoots = new Map();
+    const previewLoads = new Map();
+    let activePreviewVariant = null;
+    let previewRequestId = 0;
+    const previewUrl = (variant) => variant === "einar"
+      ? "/models/experimental/einar-baked-experimental.glb"
+      : "/models/map-avatar-rigged.glb";
+    const activatePlayerPreview = async (variant) => {
+      const requestId = ++previewRequestId;
+      if (disposed) return;
+      setPlayerAvatarError("");
+      let root = previewRoots.get(variant);
+      if (!root) {
+        setPlayerAvatarLoading(true);
+        let pending = previewLoads.get(variant);
+        if (!pending) {
+          pending = (async () => {
+            const [{ GLTFLoader }, response] = await Promise.all([
+              import("three/examples/jsm/loaders/GLTFLoader.js"),
+              fetch(previewUrl(variant)),
+            ]);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const gltf = await new GLTFLoader().parseAsync(await response.arrayBuffer(), "");
+            const model = gltf.scene;
+            if (!model) throw new Error("O GLB não contém uma cena.");
+            if (disposed) {
+              disposeSceneResources(model);
+              return null;
+            }
+            model.traverse((object) => { object.frustumCulled = false; });
+            const appearance = loadPlayerCustomization();
+            applyCustomization(model, appearance, variant);
+            const locomotion = createAvatarLocomotion(model, { mechanicalRightArm: variant === "einar" });
+            if (variant === "einar" && !locomotion.available) {
+              disposeSceneResources(model);
+              throw new Error("O rig do Einar não expõe ossos compatíveis com locomoção procedural.");
+            }
+            model.updateMatrixWorld(true);
+            const bounds = new THREE.Box3().setFromObject(model);
+            const height = bounds.getSize(new THREE.Vector3()).y || 1.78;
+            const scale = 1.78 / height * appearance.scale;
+            const avatarRoot = new THREE.Group();
+            avatarRoot.name = `player-avatar-preview-${variant}`;
+            avatarRoot.add(model);
+            avatarRoot.scale.setScalar(scale);
+            avatarRoot.position.set(player.x, -bounds.min.y * scale, player.z);
+            avatarRoot.rotation.y = player.yaw + Math.PI;
+            avatarRoot.visible = false;
+            avatarRoot.userData.groundOffset = -bounds.min.y * scale;
+            avatarRoot.userData.locomotion = locomotion;
+            avatarRoot.userData.animationSpeed = 0;
+            scene.add(avatarRoot);
+            previewRoots.set(variant, avatarRoot);
+            return avatarRoot;
+          })();
+          previewLoads.set(variant, pending);
+        }
+        try {
+          root = await pending;
+        } catch (loadError) {
+          if (requestId === previewRequestId && !disposed) {
+            setPlayerAvatarLoading(false);
+            setPlayerAvatarError(`Falha ao carregar o avatar: ${loadError.message}`);
+            if (variant === "einar") setPlayerAvatarVariant("production");
+          }
+          return;
+        } finally {
+          if (previewLoads.get(variant) === pending) previewLoads.delete(variant);
+        }
+      }
+      if (!root || disposed || requestId !== previewRequestId) return;
+      activePreviewVariant = variant;
+      for (const [key, avatarRoot] of previewRoots) {
+        avatarRoot.visible = key === variant && (topViewRef.current || thirdPersonRef.current);
+      }
+      setPlayerAvatarLoading(false);
+    };
+    playerAvatarLoaderRef.current = activatePlayerPreview;
     const spectator = { x:player.x, y:4.5, z:player.z+2.5, yaw:0, pitch:-.52 };
+    const thirdCamera = { yaw: 0, pitch: 0.28, initialized: false };
     const keys = new Set();
     let dragX = null, dragY = null;
 
@@ -544,6 +655,7 @@ export default function Mapa() {
       if (dragX === null) return;
       const dx=e.clientX-dragX, dy=e.clientY-dragY;
       if(topViewRef.current){ spectator.yaw-=dx*.004; spectator.pitch=Math.max(-1.48,Math.min(-.12,spectator.pitch-dy*.004)); }
+      else if (thirdPersonRef.current) { thirdCamera.yaw -= dx * 0.005; thirdCamera.pitch = Math.max(0.08, Math.min(0.72, thirdCamera.pitch + dy * 0.003)); }
       else player.yaw -= dx * 0.005;
       dragX = e.clientX; dragY=e.clientY;
     };
@@ -591,8 +703,8 @@ export default function Mapa() {
     const animate = () => {
       raf = requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
-      roofs.forEach((roof)=>{roof.visible=!topViewRef.current;});
-      schoolCeiling.visible=!topViewRef.current;
+      roofs.forEach((roof)=>{roof.visible=!topViewRef.current&&!thirdPersonRef.current;});
+      schoolCeiling.visible=!topViewRef.current&&!thirdPersonRef.current;
       for (const p of people) {
         p.vrm?.update(dt);
         p.nextThink -= dt;
@@ -636,19 +748,37 @@ export default function Mapa() {
         if(p.body){p.body.position.x=p.pos.x;p.body.position.z=p.pos.z;}
         p.tag.position.set(p.pos.x,2.08,p.pos.z);
       }
-      player.yaw += topViewRef.current ? 0 : axis("ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight") * TURN * dt;
+      const turnInput = axis("ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight");
+      if (thirdPersonRef.current && !topViewRef.current) thirdCamera.yaw += turnInput * TURN * dt;
+      else if (!topViewRef.current) player.yaw += turnInput * TURN * dt;
       const forward = axis("KeyW", "ArrowUp", "KeyS", "ArrowDown");
       const side = axis("KeyD", "KeyD", "KeyA", "KeyA");
       const len = Math.hypot(forward, side) || 1;
-      const step = (SPEED * dt) / len;
-      const sin = Math.sin(player.yaw);
-      const cos = Math.cos(player.yaw);
+      const running = keys.has("ShiftLeft") || keys.has("ShiftRight");
+      const moveYaw = thirdPersonRef.current && !topViewRef.current ? player.yaw + thirdCamera.yaw : player.yaw;
+      const step = (SPEED * (running ? 1.65 : 1) * dt) / len;
+      const sin = Math.sin(moveYaw);
+      const cos = Math.cos(moveYaw);
       const dx = (-sin * forward + cos * side) * step;
       const dz = (-cos * forward - sin * side) * step;
       // Um eixo de cada vez, para deslizar ao longo das paredes.
+      let playerMoveSpeed = 0;
       if (!topViewRef.current) {
+        const oldX = player.x, oldZ = player.z;
         if (free(player.x + dx, player.z)) player.x += dx;
         if (free(player.x, player.z + dz)) player.z += dz;
+        const movedX = player.x - oldX, movedZ = player.z - oldZ;
+        playerMoveSpeed = dt > 0 ? Math.hypot(movedX, movedZ) / dt : 0;
+        if (thirdPersonRef.current && playerMoveSpeed > 0.04) {
+          const targetYaw = Math.atan2(-movedX, -movedZ);
+          const delta = Math.atan2(Math.sin(targetYaw - player.yaw), Math.cos(targetYaw - player.yaw));
+          const appliedTurn = delta * Math.min(1, dt * 9);
+          player.yaw += appliedTurn;
+          thirdCamera.yaw -= appliedTurn;
+        }
+        for (const [variant, avatarRoot] of previewRoots) {
+          avatarRoot.visible = variant === activePreviewVariant && (thirdPersonRef.current || topViewRef.current);
+        }
       } else {
         const speed=9*dt, sf=Math.sin(spectator.yaw), cf=Math.cos(spectator.yaw);
         spectator.x += (-sf*forward+cf*side)*speed;
@@ -656,10 +786,39 @@ export default function Mapa() {
         spectator.y += (keys.has("KeyE")?speed:0)-(keys.has("KeyQ")?speed:0);
         spectator.yaw += axis("ArrowLeft","ArrowLeft","ArrowRight","ArrowRight")*1.7*dt;
       }
+      for (const avatarRoot of previewRoots.values()) {
+        avatarRoot.userData.animationSpeed = playerMoveSpeed;
+        avatarRoot.userData.locomotion?.update(playerMoveSpeed, dt, running && playerMoveSpeed > SPEED * 0.9);
+      }
+
+      for (const [variant, avatarRoot] of previewRoots) {
+        avatarRoot.position.set(player.x, avatarRoot.userData.groundOffset, player.z);
+        avatarRoot.rotation.y = player.yaw + Math.PI;
+        avatarRoot.visible = variant === activePreviewVariant && (topViewRef.current || thirdPersonRef.current);
+      }
 
       if (topViewRef.current) {
         camera.up.set(0,1,0); camera.position.set(spectator.x,spectator.y,spectator.z);
         camera.rotation.order="YXZ"; camera.rotation.set(spectator.pitch,spectator.yaw,0);
+      } else if (thirdPersonRef.current) {
+        const lookX = player.x, lookY = 0.92, lookZ = player.z;
+        const cameraYaw = player.yaw + thirdCamera.yaw;
+        let distance = 4.2;
+        for (let i = 1; i <= 14; i++) {
+          const t = i / 14;
+          const sampleX = player.x + Math.sin(cameraYaw) * distance * t;
+          const sampleZ = player.z + Math.cos(cameraYaw) * distance * t;
+          if (isWall(sampleX, sampleZ)) { distance = Math.max(1.35, distance * t - 0.35); break; }
+        }
+        const targetPosition = new THREE.Vector3(
+          player.x + Math.sin(cameraYaw) * distance,
+          lookY + Math.sin(thirdCamera.pitch) * distance,
+          player.z + Math.cos(cameraYaw) * distance,
+        );
+        if (!thirdCamera.initialized) { camera.position.copy(targetPosition); thirdCamera.initialized = true; }
+        else camera.position.lerp(targetPosition, 1 - Math.exp(-7 * dt));
+        camera.up.set(0,1,0);
+        camera.lookAt(lookX, lookY, lookZ);
       } else {
         camera.up.set(0,1,0); camera.position.set(player.x, EYE, player.z);
         camera.rotation.set(0, player.yaw, 0);
@@ -705,11 +864,8 @@ export default function Mapa() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
-      scene.traverse((o) => {
-        o.geometry?.dispose();
-        o.material?.map?.dispose();
-        o.material?.dispose();
-      });
+      playerAvatarLoaderRef.current = null;
+      disposeSceneResources(scene);
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
@@ -717,17 +873,32 @@ export default function Mapa() {
     };
   }, [characters]);
 
+  useEffect(() => {
+    playerAvatarVariantRef.current = playerAvatarVariant;
+    if (topView || thirdPerson) playerAvatarLoaderRef.current?.(playerAvatarVariant);
+  }, [playerAvatarVariant, topView, thirdPerson]);
+
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#1a1530] text-white select-none">
       <div ref={mountRef} className="absolute inset-0 cursor-grab active:cursor-grabbing" />
       <Link to="/" className="absolute left-5 top-5 inline-flex items-center gap-2 rounded-full bg-black/50 px-4 py-2 text-sm text-white/70 hover:text-white">
         <ArrowLeft className="h-4 w-4" /> Galeria
       </Link>
-      <div className="absolute left-5 top-16 flex gap-2">
-        <button onClick={() => setTopView(v=>!v)} className="inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm hover:bg-black/80"><Eye className="h-4 w-4"/>{topView ? "Voltar à primeira pessoa" : "Ver de cima"}</button>
+      <div className="absolute left-5 top-16 flex max-w-[calc(100vw-2.5rem)] flex-wrap gap-2">
+        <button onClick={() => { setThirdPerson(false); setTopView(v=>!v); }} className="inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm hover:bg-black/80"><Eye className="h-4 w-4"/>{topView ? "Voltar à primeira pessoa" : "Ver de cima"}</button>
+        <button onClick={() => { setTopView(false); setThirdPerson(v=>!v); }} aria-pressed={thirdPerson} className="inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm hover:bg-black/80"><UserRound className="h-4 w-4"/>{thirdPerson ? "Primeira pessoa" : "Terceira pessoa"}</button>
         <button onClick={() => setSocialOpen(v=>!v)} className="inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm hover:bg-black/80"><Users className="h-4 w-4"/>Relações</button>
+        <Link to="/personalizar" className="inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm hover:bg-black/80"><UserRound className="h-4 w-4"/>Personagens</Link>
       </div>
-      {socialOpen && <div className="absolute left-5 top-28 w-64 rounded-2xl border border-white/10 bg-slate-950/90 p-4 shadow-xl backdrop-blur">
+      {(topView || thirdPerson) && <div className="absolute left-5 top-28 rounded-xl border border-white/10 bg-black/65 p-3 shadow-lg backdrop-blur">
+        <p className="mb-2 text-[11px] uppercase tracking-wide text-white/55">Avatar de inspeção</p>
+        <div className="flex gap-1" role="group" aria-label="Variante do avatar do jogador">
+          {[['production', 'Produção'], ['einar', 'Einar']].map(([variant, label]) => <button key={variant} type="button" aria-pressed={playerAvatarVariant === variant} onClick={() => setPlayerAvatarVariant(variant)} className={`rounded-lg px-3 py-1.5 text-xs transition ${playerAvatarVariant === variant ? 'bg-white text-slate-900' : 'bg-white/10 text-white/75 hover:bg-white/20'}`}>{label}</button>)}
+        </div>
+        {playerAvatarLoading && <p className="mt-2 text-xs text-white/65">Carregando avatar…</p>}
+        {playerAvatarError && <p role="status" className="mt-2 max-w-56 text-xs text-rose-200">{playerAvatarError}</p>}
+      </div>}
+      {socialOpen && <div className={`absolute left-5 ${topView || thirdPerson ? "top-44" : "top-28"} w-64 rounded-2xl border border-white/10 bg-slate-950/90 p-4 shadow-xl backdrop-blur`}>
         <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Users className="h-4 w-4"/>Laços da escola</h2>
         <p className="mb-3 text-xs text-white/50">Converse para fortalecer seus vínculos.</p>
         <div className="space-y-3">{(characters||[]).map(c=>{const score=relationships[c.id]||0;return <div key={c.id} className="flex items-center justify-between gap-2 text-sm"><span className="flex min-w-0 items-center gap-2 truncate"><UserRound className="h-4 w-4 shrink-0 text-fuchsia-300"/>{c.name}</span><span className="shrink-0 text-amber-300">{"★".repeat(Math.max(1,Math.min(5,Math.round(score/20)+1)))}<span className="text-white/20">{"★".repeat(4-Math.max(0,Math.min(4,Math.round(score/20))))}</span></span></div>})}</div>
@@ -737,7 +908,7 @@ export default function Mapa() {
         <span className="rounded-full bg-black/50 px-3 py-1 text-xs text-white/70">{room}</span>
       </div>
       <p className="pointer-events-none absolute bottom-5 left-5 rounded-2xl bg-black/50 px-4 py-2 text-xs text-white/60">
-        {topView ? "Modo espectador: WASD move a câmera · Q/E ajusta a altura · arraste para olhar" : "W A S D para andar · arraste o mouse ou use ← → para olhar · E para conversar"}
+        {topView ? "Modo espectador: WASD move a câmera · Q/E ajusta a altura · arraste para olhar" : thirdPerson ? "W A S D para andar · Shift para correr · arraste ou use ← → para orbitar a câmera · E para conversar" : "W A S D para andar · arraste o mouse ou use ← → para olhar · E para conversar"}
       </p>
       {near && !topView && (
         <button onClick={talk} className="absolute bottom-20 left-1/2 -translate-x-1/2 rounded-full bg-white px-6 py-3 text-sm font-medium text-slate-900">

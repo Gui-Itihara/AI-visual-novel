@@ -155,6 +155,7 @@ export default function AvatarPreview() {
         <div><h1 className="text-sm font-semibold">Estúdio de inspeção 3D</h1><p className="text-xs text-slate-600">Modelo parado · câmera livre · sem a movimentação do mapa</p></div>
       </div>
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/50 bg-white/85 p-2 shadow-lg backdrop-blur">
+        <Link to="/avatar-prototype" className="rounded-xl bg-slate-900 px-3 py-2 text-sm text-white hover:bg-slate-700">Protótipo humano</Link>
         <label className="flex items-center gap-2 px-2 text-xs font-medium"><UserRound className="h-4 w-4"/><span className="sr-only">Personagem</span>
           <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)} className="max-w-52 rounded-lg bg-transparent px-2 py-2 text-sm outline-none">
             {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}

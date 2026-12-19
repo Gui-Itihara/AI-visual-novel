@@ -38,6 +38,12 @@ export default function Home() {
           <span className="mt-1 block text-sm text-white/45">Ande pela escola e converse com os personagens</span>
         </Link>
 
+        <Link to="/personalizar" className="mt-4 block max-w-xl rounded-3xl border border-rose-200/20 bg-white/[0.04] p-5 transition hover:bg-white/[0.08]">
+          <span className="block text-xs uppercase tracking-[0.25em] text-rose-100/60">Estúdio</span>
+          <span className="mt-1 block text-xl font-medium">Personalizar personagens</span>
+          <span className="mt-1 block text-sm text-white/45">Ajuste e salve a aparência do jogador e dos NPCs</span>
+        </Link>
+
         <Link to="/test-3d" className="mt-4 flex max-w-xl items-center gap-5 overflow-hidden rounded-3xl border border-indigo-300/20 bg-white/[0.04] p-3 transition hover:bg-white/[0.08]">
           <img src="/avatars/test-3d-cutout.png" alt="Prévia do avatar Teste 3D" className="h-24 w-20 rounded-2xl bg-black/20 object-cover object-top" />
           <span>

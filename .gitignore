@@ -1,6 +1,9 @@
 # Arquivos temporários de análise e testes locais
 vn-app-local/.scratch-analysis/
 
+# Large local-only experimental model
+vn-app-local/public/models/experimental/einar-baked-experimental.glb
+
 # Arquivos de teste de áudio
 vn-app-local/test-musetalk.wav
 vn-app-local/voice-server/test-kokoro.wav

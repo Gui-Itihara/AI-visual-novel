@@ -82,6 +82,7 @@ export function createAvatarModel(name,imageTexture,face=DEFAULT_FACE){
   const shoeMat=new THREE.MeshStandardMaterial({color:"#302c29",roughness:.78});
   const soleMat=new THREE.MeshStandardMaterial({color:"#d3cec5",roughness:.82});
   const metalMat=new THREE.MeshStandardMaterial({color:"#b5a27d",metalness:.45,roughness:.38});
+  shirtMat.userData.appearanceSlot="upper";pantsMat.userData.appearanceSlot="lower";skinMat.userData.appearanceSlot="skin";hairMat.userData.appearanceSlot="hair";shoeMat.userData.appearanceSlot="shoes";soleMat.userData.appearanceSlot="shoes";leatherMat.userData.appearanceSlot="shoes";
   const add=(parent,geometry,material,x=0,y=0,z=0)=>{const mesh=new THREE.Mesh(geometry,material);mesh.position.set(x,y,z);parent.add(mesh);return mesh;};
   const limb=(a,b,r1,r2,material,phase=0,amplitude=.2)=>{
     const direction=new THREE.Vector3().subVectors(b,a);

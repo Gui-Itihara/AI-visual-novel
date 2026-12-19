@@ -1,0 +1,8 @@
+Experimental model: Einar Rig, Blender Studio, version 1
+Creator: Blender Foundation
+License: CC BY
+Required attribution: Einar Rig (CC-BY) Blender Foundation | studio.blender.org
+Source: https://studio.blender.org/characters/einar/v1/
+
+This is an unmodified copy of the experimental GLB generated in the isolated Blender-to-glTF pipeline.
+It is loaded only by the optional player-avatar selector and is not the production avatar.
