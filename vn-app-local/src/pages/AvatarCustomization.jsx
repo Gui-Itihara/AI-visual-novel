@@ -1,21 +1,41 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import * as THREE from "three";
-import { ArrowLeft, Check, LoaderCircle, RotateCcw, Save, UserRound, Users } from "lucide-react";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { ArrowLeft, Copy, LoaderCircle, Plus, RotateCcw, Save, Trash2, UserRound, Users } from "lucide-react";
 import { Character } from "@/lib/localdb";
 import { getVrm } from "@/lib/vrmStore";
 import {
-  APPEARANCE_COLORS, EINAR_MORPHS, applyCustomization, inspectCustomizationCapabilities,
-  loadPlayerCustomization, normalizeCustomization, savePlayerCustomization,
+  APPEARANCE_COLORS, AVATAR_MORPHS, applyCustomization, inspectCustomizationCapabilities,
+  ARA3D_DEFAULTS, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization, savePlayerCustomization,
 } from "@/lib/avatarCustomization";
 
 const CATEGORIES = [
-  { id: "appearance", label: "Aparência" },
+  { id: "face", label: "Rosto" },
+  { id: "skin", label: "Pele e olhos" },
+  { id: "hair", label: "Cabelo" },
   { id: "body", label: "Corpo" },
-  { id: "clothing", label: "Vestuário" },
+  { id: "clothing", label: "Roupas" },
   { id: "accessories", label: "Acessórios" },
 ];
 const COLOR_MAP = Object.fromEntries(APPEARANCE_COLORS.map((item) => [item.id, item]));
+const ARA_FACE_CONTROLS = [
+  ["head/head-scale-horiz", "Largura do rosto"], ["head/head-scale-vert", "Altura do rosto"],
+  ["chin/chin-width", "Largura do queixo"], ["chin/chin-prominent", "Projeção do queixo"],
+  ["cheek/cheek-bones", "Maçãs do rosto"], ["forehead/forehead-scale-vert", "Altura da testa"],
+  ["eyes/eye-scale", "Tamanho dos olhos"], ["eyes/eye-trans", "Distância dos olhos"],
+  ["nose/nose-width1", "Largura do nariz"], ["nose/nose-scale-vert", "Comprimento do nariz"],
+  ["mouth/mouth-scale-horiz", "Largura da boca"], ["mouth/mouth-upperlip-volume", "Volume dos lábios"],
+  ["ears/ear-scale", "Tamanho das orelhas"],
+];
+const ARA_TOPS = ["none", "tank_top", "singlet", "fatigue_shirt", "uniform_shirt", "techwear_jacket", "tunic", "oversized_tee", "silk_blouse", "camp_shirt", "tropical_short_shirt", "scrub_top", "suit_shirt_tie"];
+const ARA_JACKETS = ["none", "racing_jacket", "biker_vest", "suit_jacket", "overcoat"];
+const ARA_BOTTOMS = ["none", "cargo_shorts", "resort_shorts", "fatigue_pants", "cargo_pants", "trousers", "baggy_jeans", "suit_trousers", "pencil_skirt_midi"];
+const ARA_SHOES = ["none", "sandals", "combat_boots", "shoes01", "shoes02", "sneakers", "heels", "tall_boots", "loafers", "oxfords"];
+const ARA_HAIR = ["none", "afro01", "bob01", "bob02", "braid01", "culturalibre_hair_01", "culturalibre_hair_02", "culturalibre_hair_05", "long01", "ponytail01", "short01", "short02", "short03", "short04", "buzz", "mohawk", "cornrows", "box_braids"];
+const ARA_BEARDS = ["none", "stubble", "mustache", "mustache_stubble", "goatee", "short_beard", "full_beard", "long_beard"];
+const ARA_EYES = ["blue", "bluegreen", "brown", "darkbrown", "blackbrown", "brownlight", "deepblue", "green", "grey", "ice", "lightblue"];
+const ARA_BROWS = ["none", "eyebrow001", "eyebrow002", "eyebrow003", "eyebrow004", "eyebrow005", "eyebrow006", "eyebrow007", "eyebrow008", "eyebrow009", "eyebrow010", "eyebrow011", "eyebrow012"];
 
 function disposeModel(root) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -33,12 +53,11 @@ function disposeModel(root) {
 }
 
 const initialForNpc = (character) => normalizeCustomization(
-  { ...character.avatar_customization, characterId: character.id, modelId: character.map_vrm_id || character.vrm_id ? "vrm" : "production" },
-  character.map_vrm_id || character.vrm_id ? "vrm" : "production",
+  { ...character.avatar_customization, characterId: character.id, modelId: character.map_vrm_id || character.vrm_id ? "vrm" : ["ara3d-male", "ara3d-female"].includes(character.avatar_customization?.modelId) ? character.avatar_customization.modelId : "ara3d-male" },
+  character.map_vrm_id || character.vrm_id ? "vrm" : "ara3d-male",
 );
 
 export default function AvatarCustomization() {
-  const navigate = useNavigate();
   const canvasHostRef = useRef(null);
   const canvasRef = useRef(null);
   const rendererRef = useRef(null);
@@ -46,15 +65,17 @@ export default function AvatarCustomization() {
   const cameraRef = useRef(null);
   const modelRootRef = useRef(null);
   const modelRef = useRef(null);
+  const araAvatarRef = useRef(null);
+  const mixerRef = useRef(null);
   const baseGroundRef = useRef(0);
-  const dragRef = useRef(null);
-  const zoomRef = useRef(4.2);
+  const controlsRef = useRef(null);
   const requestRef = useRef(0);
   const savedDraftRef = useRef(null);
   const [characters, setCharacters] = useState(null);
   const [selectedKey, setSelectedKey] = useState("player");
   const [draft, setDraft] = useState(() => loadPlayerCustomization());
-  const [category, setCategory] = useState("appearance");
+  const [draftName, setDraftName] = useState("");
+  const [category, setCategory] = useState("face");
   const [capabilities, setCapabilities] = useState({ colors: [], morphs: [], parts: [] });
   const [loadingModel, setLoadingModel] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -62,9 +83,9 @@ export default function AvatarCustomization() {
   const [ready, setReady] = useState(false);
   const isPlayer = selectedKey === "player";
   const selectedCharacter = useMemo(() => characters?.find((item) => item.id === selectedKey) || null, [characters, selectedKey]);
-  const npcModelId = selectedCharacter ? (selectedCharacter.map_vrm_id || selectedCharacter.vrm_id ? "vrm" : "production") : "production";
-  const modelId = isPlayer ? draft.modelId : npcModelId;
-  const title = isPlayer ? "Meu avatar" : selectedCharacter?.name || "Personagem";
+  const npcModelId = selectedCharacter ? (selectedCharacter.map_vrm_id || selectedCharacter.vrm_id ? "vrm" : selectedCharacter.avatar_customization?.modelId || "production") : "production";
+  const modelId = draft.modelId || npcModelId;
+  const title = isPlayer ? "Meu avatar" : draftName || selectedCharacter?.name || "Personagem";
 
   useEffect(() => {
     let live = true;
@@ -77,12 +98,14 @@ export default function AvatarCustomization() {
       const value = loadPlayerCustomization();
       savedDraftRef.current = value;
       setDraft(value);
+      setDraftName("Meu avatar");
     } else if (characters) {
       const character = characters.find((item) => item.id === selectedKey);
       if (character) {
         const value = initialForNpc(character);
         savedDraftRef.current = value;
         setDraft(value);
+        setDraftName(character.name || "Personagem");
       }
     }
     setError("");
@@ -118,8 +141,16 @@ export default function AvatarCustomization() {
     floor.position.y = -0.015;
     scene.add(floor);
     const camera = new THREE.PerspectiveCamera(31, 1, 0.1, 100);
-    camera.position.set(0, 1.25, zoomRef.current);
-    camera.lookAt(0, 0.9, 0);
+    camera.position.set(0, 1.15, 3.8);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.95, 0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 0.62;
+    controls.maxDistance = 8;
+    controls.minPolarAngle = 0.08;
+    controls.maxPolarAngle = Math.PI * 0.92;
+    controlsRef.current = controls;
     const resize = () => {
       const { clientWidth, clientHeight } = host;
       if (!clientWidth || !clientHeight) return;
@@ -130,8 +161,12 @@ export default function AvatarCustomization() {
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(host);
     resize();
+    const clock = new THREE.Clock();
     const animate = () => {
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, zoomRef.current, 8, 0.016);
+      const delta = Math.min(clock.getDelta(), 0.05);
+      mixerRef.current?.update(delta);
+      araAvatarRef.current?.update(delta);
+      controls.update();
       renderer.render(scene, camera);
       frame = requestAnimationFrame(animate);
     };
@@ -141,32 +176,19 @@ export default function AvatarCustomization() {
     cameraRef.current = camera;
     canvasRef.current = renderer.domElement;
     setReady(true);
-    const onWheel = (event) => { event.preventDefault(); zoomRef.current = THREE.MathUtils.clamp(zoomRef.current + Math.sign(event.deltaY) * 0.35, 2.2, 7); };
-    const onDown = (event) => { dragRef.current = { x: event.clientX, yaw: modelRootRef.current?.rotation.y ?? Math.PI }; renderer.domElement.setPointerCapture(event.pointerId); };
-    const onMove = (event) => {
-      if (!dragRef.current || !modelRootRef.current) return;
-      modelRootRef.current.rotation.y = dragRef.current.yaw + (event.clientX - dragRef.current.x) * 0.009;
-    };
-    const onUp = () => { dragRef.current = null; };
-    renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
-    renderer.domElement.addEventListener("pointerdown", onDown);
-    renderer.domElement.addEventListener("pointermove", onMove);
-    renderer.domElement.addEventListener("pointerup", onUp);
-    renderer.domElement.addEventListener("pointercancel", onUp);
     return () => {
       setReady(false);
       resizeObserver.disconnect();
       cancelAnimationFrame(frame);
-      renderer.domElement.removeEventListener("wheel", onWheel);
-      renderer.domElement.removeEventListener("pointerdown", onDown);
-      renderer.domElement.removeEventListener("pointermove", onMove);
-      renderer.domElement.removeEventListener("pointerup", onUp);
-      renderer.domElement.removeEventListener("pointercancel", onUp);
+      controls.dispose();
+      controlsRef.current = null;
       const root = modelRootRef.current;
       root?.removeFromParent();
-      if (root) disposeModel(root);
+      if (araAvatarRef.current) araAvatarRef.current.dispose(); else if (root) disposeModel(root);
       modelRootRef.current = null;
       modelRef.current = null;
+      mixerRef.current?.stopAllAction();mixerRef.current = null;
+      araAvatarRef.current?.dispose();araAvatarRef.current = null;
       disposeModel(scene);
       renderer.dispose();
       renderer.domElement.remove();
@@ -181,15 +203,25 @@ export default function AvatarCustomization() {
     let live = true;
     const request = ++requestRef.current;
     const scene = sceneRef.current;
+    const araModel = modelId === "ara3d-male" || modelId === "ara3d-female";
+    const previous = modelRootRef.current;
+    if (!araModel) {
+      previous?.removeFromParent();
+      if (araAvatarRef.current) araAvatarRef.current.dispose(); else if (previous) disposeModel(previous);
+      araAvatarRef.current = null;modelRootRef.current = null;modelRef.current = null;
+    }
+    mixerRef.current?.stopAllAction();mixerRef.current = null;
     setLoadingModel(true);
     setError("");
     setCapabilities({ colors: [], morphs: [], parts: [] });
+    let generatedForCleanup = null;
     const load = async () => {
-      let source;
-      if (modelId === "einar") {
-        const response = await fetch("/models/experimental/einar-baked-experimental.glb");
-        if (!response.ok) throw new Error(`Falha ao carregar Einar (HTTP ${response.status}).`);
-        source = await response.arrayBuffer();
+      let source, generated = null, animations = [];
+      if (araModel) {
+        generated = await generateAra3DAvatar(draft, draftName);
+        generatedForCleanup = generated;
+        source = generated.scene;
+        animations = generated.animations;
       } else if (modelId === "vrm") {
         const fileId = selectedCharacter?.map_vrm_id || selectedCharacter?.vrm_id;
         const file = fileId ? await getVrm(fileId) : null;
@@ -200,18 +232,23 @@ export default function AvatarCustomization() {
         if (!response.ok) throw new Error(`Falha ao carregar o modelo de produção (HTTP ${response.status}).`);
         source = await response.arrayBuffer();
       }
-      const [{ GLTFLoader }, vrmApi] = await Promise.all([
-        import("three/examples/jsm/loaders/GLTFLoader.js"),
-        modelId === "vrm" ? import("@pixiv/three-vrm") : Promise.resolve(null),
-      ]);
-      const loader = new GLTFLoader();
-      if (vrmApi) loader.register((parser) => new vrmApi.VRMLoaderPlugin(parser));
-      const gltf = await loader.parseAsync(source, "");
-      const model = gltf.userData.vrm?.scene || gltf.scene;
-      if (!live || request !== requestRef.current) { disposeModel(model); return; }
+      let model = source, gltf = { animations };
+      if (!araModel) {
+        const [{ GLTFLoader }, { MeshoptDecoder }, vrmApi] = await Promise.all([
+          import("three/examples/jsm/loaders/GLTFLoader.js"),
+          import("three/examples/jsm/libs/meshopt_decoder.module.js"),
+          modelId === "vrm" ? import("@pixiv/three-vrm") : Promise.resolve(null),
+        ]);
+        const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+        if (vrmApi) loader.register((parser) => new vrmApi.VRMLoaderPlugin(parser));
+        gltf = await loader.parseAsync(source, "");
+        model = gltf.userData.vrm?.scene || gltf.scene;
+      }
+      if (!live || request !== requestRef.current) { if (generated) generated.dispose(); else disposeModel(model); return; }
+      generatedForCleanup = null;
       model.traverse((object) => { object.frustumCulled = false; });
       const capability = inspectCustomizationCapabilities(model, modelId);
-      applyCustomization(model, draft, modelId);
+      if (!araModel) applyCustomization(model, draft, modelId);
       model.updateMatrixWorld(true);
       const bounds = new THREE.Box3().setFromObject(model);
       const height = bounds.getSize(new THREE.Vector3()).y || 1.78;
@@ -222,46 +259,133 @@ export default function AvatarCustomization() {
       model.position.y = -bounds.min.y * normalScale;
       root.add(model);
       root.rotation.y = Math.PI;
-      root.scale.setScalar(draft.scale);
-      root.position.y = -bounds.min.y * normalScale * draft.scale;
+      root.scale.set(draft.scale * draft.body.width, draft.scale * draft.body.height, draft.scale * draft.body.depth);
+      root.position.y = -bounds.min.y * normalScale * draft.scale * draft.body.height;
       root.userData.groundOffset = -bounds.min.y * normalScale;
-      if (!live || request !== requestRef.current) { disposeModel(root); return; }
-      const previous = modelRootRef.current;
-      previous?.removeFromParent();
-      if (previous) disposeModel(previous);
+      if (!live || request !== requestRef.current) { if (generated) generated.dispose(); else disposeModel(root); return; }
+      if (previous && araModel) {
+        previous.removeFromParent();
+        if (araAvatarRef.current) araAvatarRef.current.dispose(); else disposeModel(previous);
+      }
       scene.add(root);
       modelRootRef.current = root;
       modelRef.current = model;
+      araAvatarRef.current = generated;
       baseGroundRef.current = root.userData.groundOffset;
+      const rootBounds = new THREE.Box3().setFromObject(root);
+      const rootCenter = rootBounds.getCenter(new THREE.Vector3());
+      const rootHeight = rootBounds.getSize(new THREE.Vector3()).y;
+      const controls = controlsRef.current;
+      const camera = cameraRef.current;
+      if (controls && camera) {
+        controls.target.set(rootCenter.x, rootBounds.min.y + rootHeight * 0.38, rootCenter.z);
+        camera.position.set(rootCenter.x, rootBounds.min.y + rootHeight * 0.43, rootCenter.z + rootHeight * 2.25);
+        controls.update();
+      }
       setCapabilities(capability);
+      if (gltf.animations?.length) {
+        const mixer = new THREE.AnimationMixer(model);
+        mixerRef.current = mixer;
+        const idle = araModel ? generated.clip("idle") : gltf.animations.find((clip) => /idle|rest|stand/i.test(clip.name)) || gltf.animations[0];
+        if (idle) mixer.clipAction(idle).play();
+      }
       setLoadingModel(false);
     };
-    load().catch((reason) => {
+    const runLoad = () => load().catch((reason) => {
+      generatedForCleanup?.dispose();
       if (live && request === requestRef.current) {
         setLoadingModel(false);
         setError(reason?.message || "Não foi possível carregar este modelo.");
       }
     });
-    return () => { live = false; };
+    const timer = araModel ? window.setTimeout(runLoad, 350) : null;
+    if (!araModel) runLoad();
+    return () => { live = false; if (timer) window.clearTimeout(timer); };
   // Model replacement is tied to identity and model only; appearance edits are applied below.
-  }, [ready, selectedKey, modelId]);
+  }, [ready, selectedKey, modelId, modelId.startsWith("ara3d-") ? JSON.stringify(draft.ara) : "", draftName]);
 
   useEffect(() => {
     if (!modelRef.current || loadingModel) return;
-    applyCustomization(modelRef.current, draft, modelId);
+    if (modelId !== "ara3d-male" && modelId !== "ara3d-female") applyCustomization(modelRef.current, draft, modelId);
     const root = modelRootRef.current;
     if (root) {
-      root.scale.setScalar(draft.scale);
-      root.position.y = baseGroundRef.current * draft.scale;
+      root.scale.set(draft.scale * draft.body.width, draft.scale * draft.body.height, draft.scale * draft.body.depth);
+      root.position.y = baseGroundRef.current * draft.scale * draft.body.height;
     }
     setCapabilities(inspectCustomizationCapabilities(modelRef.current, modelId));
   }, [draft, loadingModel, modelId]);
 
   const updateColor = (slot, value) => setDraft((current) => ({ ...current, colors: { ...current.colors, [slot]: value } }));
+  const updateAraParam = (key, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, params: { ...current.ara?.params, [key]: key === "accessories" ? (value === "none" ? [] : [value]) : value } } }));
+  const updateAraModifier = (key, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, params: { ...current.ara?.params, modifiers: { ...current.ara?.params?.modifiers, [key]: Number(value) } } } }));
   const updateMorph = (id, value) => setDraft((current) => ({ ...current, morphs: { ...current.morphs, [id]: Number(value) } }));
+  const updateAraColor = (slot, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, colors: { ...current.ara?.colors, [slot]: value } } }));
   const setPlayerModel = (nextModelId) => {
-    const value = { ...draft, modelId: nextModelId };
-    setDraft(value);
+    const defaults = ARA3D_DEFAULTS[nextModelId];
+    if (!defaults) return;
+    setDraft((current) => ({ ...current, modelId: nextModelId, ara: { ...defaults, params: { ...defaults.params, name: draftName || "Novo personagem" }, colors: current.ara?.colors || {} } }));
+  };
+
+  const frameCamera = (mode) => {
+    const root = modelRootRef.current;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!root || !camera || !controls) return;
+    const bounds = new THREE.Box3().setFromObject(root);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const height = Math.max(0.5, bounds.getSize(new THREE.Vector3()).y);
+    const face = mode === "face";
+    const targetY = bounds.min.y + height * (face ? 0.87 : 0.42);
+    const distance = height * (face ? 0.38 : 2.25);
+    const direction = mode === "side" ? new THREE.Vector3(1, 0, 0) : mode === "quarter" ? new THREE.Vector3(1, 0, 1).normalize() : new THREE.Vector3(0, 0, 1);
+    controls.target.set(center.x, targetY, center.z);
+    camera.position.set(center.x + direction.x * distance, targetY + height * (face ? 0.015 : 0.04), center.z + direction.z * distance);
+    controls.update();
+  };
+
+  const createCharacter = async () => {
+    const customization = normalizeCustomization({ modelId: "ara3d-male", characterId: "pending", ara: ARA3D_DEFAULTS["ara3d-male"] }, "ara3d-male");
+    try {
+      const character = await Character.create({
+        name: "Novo personagem",
+        persona: "Personagem criado no estúdio de personagens.",
+        greeting: "Olá!",
+        custom_character: true,
+        avatar_customization: { ...customization, characterId: "" },
+      });
+      const saved = normalizeCustomization({ ...customization, characterId: character.id }, "ara3d-male");
+      const updated = await Character.update(character.id, { avatar_customization: saved, custom_character: true });
+      setCharacters((items) => [updated, ...(items || [])]);
+      setSelectedKey(updated.id);
+    } catch (reason) { setError(reason?.message || "Não foi possível criar o personagem."); }
+  };
+
+  const duplicateCharacter = async () => {
+    if (!selectedCharacter) return;
+    try {
+      const customization = normalizeCustomization({ ...draft, characterId: "" }, modelId);
+      const duplicate = await Character.create({
+        name: `${draftName || selectedCharacter.name} (cópia)`,
+        persona: selectedCharacter.persona || "Personagem criado no estúdio de personagens.",
+        greeting: selectedCharacter.greeting || "Olá!",
+        custom_character: true,
+        avatar_customization: customization,
+      });
+      const saved = normalizeCustomization({ ...customization, characterId: duplicate.id }, modelId);
+      const updated = await Character.update(duplicate.id, { avatar_customization: saved });
+      setCharacters((items) => [updated, ...(items || [])]);
+      setSelectedKey(updated.id);
+    } catch (reason) { setError(reason?.message || "Não foi possível duplicar o personagem."); }
+  };
+
+  const deleteCharacter = async () => {
+    if (!selectedCharacter?.custom_character) return;
+    if (!window.confirm(`Excluir ${selectedCharacter.name}? Esta ação também remove as conversas deste personagem.`)) return;
+    try {
+      await Character.delete(selectedCharacter.id);
+      setCharacters((items) => items.filter((item) => item.id !== selectedCharacter.id));
+      setSelectedKey("player");
+    } catch (reason) { setError(reason?.message || "Não foi possível excluir o personagem."); }
   };
 
   const save = async () => {
@@ -273,8 +397,8 @@ export default function AvatarCustomization() {
         savedDraftRef.current = saved;
         setDraft(saved);
       } else if (selectedCharacter) {
-        const saved = normalizeCustomization({ ...draft, characterId: selectedCharacter.id, modelId: npcModelId }, npcModelId);
-        const updated = await Character.update(selectedCharacter.id, { avatar_customization: saved });
+        const saved = normalizeCustomization({ ...draft, characterId: selectedCharacter.id, modelId }, modelId);
+        const updated = await Character.update(selectedCharacter.id, { name: draftName.trim() || "Personagem", avatar_customization: saved, custom_character: true });
         setCharacters((items) => items.map((item) => item.id === updated.id ? updated : item));
         savedDraftRef.current = saved;
         setDraft(saved);
@@ -286,7 +410,7 @@ export default function AvatarCustomization() {
 
   const cancel = () => {
     if (savedDraftRef.current) setDraft(savedDraftRef.current);
-    navigate("/");
+    if (selectedCharacter) setDraftName(selectedCharacter.name || "Personagem");
   };
 
   const colorEditor = (slot) => {
@@ -298,59 +422,60 @@ export default function AvatarCustomization() {
     </label>;
   };
 
-  const content = () => {
-    if (category === "appearance") {
-      const colorSlots = ["hair", "skin", "eyes"].filter((slot) => capabilities.colors.includes(slot));
-      const morphOptions = EINAR_MORPHS.filter((option) => capabilities.morphs.includes(option.id));
-      return <>
-        {colorSlots.length ? <div className="space-y-2">{colorSlots.map(colorEditor)}</div> : <p className="rounded-xl bg-white/[0.04] p-3 text-sm text-white/50">Este modelo não expõe cores independentes de cabelo, pele ou olhos.</p>}
-        {morphOptions.length > 0 && <div className="mt-5 space-y-4"><h3 className="text-xs uppercase tracking-wider text-white/45">Expressões disponíveis no rig</h3>{morphOptions.map((option) => <label key={option.id} className="block text-sm text-white/75"><span className="mb-2 flex justify-between"><span>{option.label}</span><span className="text-white/40">{Math.round((draft.morphs[option.id] || 0) * 100)}%</span></span><input aria-label={option.label} type="range" min="0" max="1" step="0.01" value={draft.morphs[option.id] || 0} onChange={(event) => updateMorph(option.id, event.target.value)} className="w-full accent-fuchsia-300" /></label>)}</div>}
-        {!morphOptions.length && <p className="mt-4 text-xs leading-5 text-white/40">Rosto, nariz, olhos e sobrancelhas não têm morph targets de formato neste modelo. São necessários assets com morphs estruturais.</p>}
-        {modelId === "einar" && <p className="mt-4 text-xs leading-5 text-amber-100/55">No Einar, cabelo e barba compartilham o material de groom e recebem a mesma cor.</p>}
-      </>;
+  const renderCategoryContent = () => {
+    const skinRoughness = draft.skinRoughness ?? capabilities.skinRoughnessDefault ?? 0.86;
+    const isAra = modelId === "ara3d-male" || modelId === "ara3d-female";
+    const araParams = draft.ara?.params || {};
+    const araSlider = (label, value, onChange, min = 0, max = 1, step = 0.01) => <label key={label} className="block text-sm text-white/75"><span className="mb-2 flex justify-between"><span>{label}</span><span className="text-white/40">{Math.round(Number(value) * 100)}%</span></span><input aria-label={label} type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(event.target.value)} className="w-full accent-fuchsia-300" /></label>;
+    const araSelect = (label, key, values) => <label key={label} className="block text-sm text-white/75"><span className="mb-2 block">{label}</span><select aria-label={label} value={(Array.isArray(araParams[key]) ? araParams[key][0] : araParams[key]) || values[0]} onChange={(event) => updateAraParam(key, event.target.value)} className="w-full rounded-xl border border-white/10 bg-[#181722] px-3 py-3 text-sm text-white">{values.map((value) => <option key={value} value={value}>{value.replaceAll("_", " ")}</option>)}</select></label>;
+    const araColor = (label, value, onChange) => <label key={label} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.035] px-3 py-3 text-sm text-white/80"><span>{label}</span><input aria-label={label} type="color" value={value || "#6b584e"} onChange={(event) => onChange(event.target.value)} className="h-9 w-12 cursor-pointer rounded border-0 bg-transparent p-0" /></label>;
+    const renderMorphs = (ids, heading) => {
+      const options = AVATAR_MORPHS.filter((item) => ids.includes(item.id) && capabilities.morphs.includes(item.id));
+      return options.length ? <div className="space-y-4"><h4 className="text-[10px] uppercase tracking-wider text-white/40">{heading}</h4>{options.map((item) => <label key={item.id} className="block text-sm text-white/75"><span className="mb-2 flex justify-between"><span>{item.label}</span><span className="text-white/40">{Math.round((draft.morphs[item.id] || 0) * 100)}%</span></span><input aria-label={item.label} type="range" min="0" max="1" step="0.01" value={draft.morphs[item.id] || 0} onChange={(event) => updateMorph(item.id, event.target.value)} className="w-full accent-fuchsia-300" /></label>)}</div> : null;
+    };
+    if (isAra) {
+      if (category === "face") return <div className="space-y-4"><p className="text-xs leading-5 text-white/45">Ajustes estruturais Ara; cada alteração regenera a geometria a partir da receita.</p>{ARA_FACE_CONTROLS.map(([id, label]) => araSlider(label, araParams.modifiers?.[id] ?? 0, (value) => updateAraModifier(id, value), -1, 1))}{araSelect("Sobrancelhas", "eyebrows", ARA_BROWS)}</div>;
+      if (category === "skin") return <div className="space-y-3">{araSelect("Olhos", "eyes", ARA_EYES)}{araSelect("Textura de pele", "skin", ["auto", "young_african_female", "young_african_male", "young_asian_female", "young_asian_male", "young_caucasian_female", "young_caucasian_male", "middleage_african_female", "middleage_african_male", "middleage_asian_female", "middleage_asian_male", "middleage_caucasian_female", "middleage_caucasian_male"])}{araColor("Tom da pele", araParams.skinTint === "#ffffff" ? "#c99473" : araParams.skinTint, (value) => updateAraParam("skinTint", value))}</div>;
+      if (category === "hair") return <div className="space-y-3">{araSelect("Penteado 3D", "hair", ARA_HAIR)}{araSelect("Barba / bigode", "facialHair", ARA_BEARDS)}{araColor("Cor do cabelo", araParams.hairTint, (value) => { updateAraParam("hairTint", value); updateAraParam("hairColor", value); })}{araColor("Cor da barba", araParams.beardColor, (value) => updateAraParam("beardColor", value))}</div>;
+      if (category === "body") return <div className="space-y-4"><p className="text-xs leading-5 text-white/45">Proporções reconstruídas pelo gerador Ara, sem escalonar os eixos do modelo.</p>{araSlider("Altura", araParams.height ?? 0.5, (value) => updateAraParam("height", Number(value)))}{araSlider("Musculatura", araParams.muscle ?? 0.5, (value) => updateAraParam("muscle", Number(value)))}{araSlider("Massa corporal", araParams.weight ?? 0.5, (value) => updateAraParam("weight", Number(value)))}{araSlider("Proporções", araParams.proportions ?? 0.5, (value) => updateAraParam("proportions", Number(value)))}{araSlider("Largura do tronco", araParams.modifiers?.["torso/torso-scale-horiz"] ?? 0, (value) => updateAraModifier("torso/torso-scale-horiz", value), -1, 1)}{araSlider("Volume do peitoral", araParams.modifiers?.["torso/torso-muscle-pectoral"] ?? 0, (value) => updateAraModifier("torso/torso-muscle-pectoral", value), -1, 1)}{araSlider("Largura dos ombros", araParams.modifiers?.["armslegs/upperarm-shoulder-muscle"] ?? 0, (value) => updateAraModifier("armslegs/upperarm-shoulder-muscle", value), -1, 1)}</div>;
+      if (category === "clothing") return <div className="space-y-3">{araSelect("Parte superior", "top", ARA_TOPS)}{araSelect("Jaqueta / casaco", "jacket", ARA_JACKETS)}{araSelect("Calças / saia / shorts", "bottom", ARA_BOTTOMS)}{araSelect("Calçados", "shoes", ARA_SHOES)}{["top", "jacket", "bottom", "shoes"].map((slot) => araColor(`Cor ${slot}`, draft.ara?.colors?.[slot], (value) => updateAraColor(slot, value)))}</div>;
+      return <div className="space-y-3">{araSelect("Brincos", "earrings", ["none", "studs", "pearl_drops", "small_hoops", "big_hoops"])}<p className="text-xs leading-5 text-white/45">Brincos são uma peça selecionável da receita.</p></div>;
     }
-    if (category === "body") return <>
-      <label className="block text-sm text-white/75"><span className="mb-2 flex justify-between"><span>Escala geral</span><span className="text-white/40">{Math.round(draft.scale * 100)}%</span></span><input aria-label="Escala geral" type="range" min="0.88" max="1.12" step="0.01" value={draft.scale} onChange={(event) => setDraft((current) => ({ ...current, scale: Number(event.target.value) }))} className="w-full accent-fuchsia-300" /></label>
-      <p className="mt-4 rounded-xl bg-white/[0.04] p-3 text-sm leading-5 text-white/50">A escala altera o tamanho total uniformemente. Proporções, ombros e volume corporal exigem morph targets próprios; este editor não simula esses controles.</p>
-    </>;
-    if (category === "clothing") {
-      const slots = ["upper", "lower", "shoes"].filter((slot) => capabilities.colors.includes(slot));
-      return <>
-        {slots.length ? <div className="space-y-2">{slots.map(colorEditor)}</div> : <p className="rounded-xl bg-white/[0.04] p-3 text-sm text-white/50">Este modelo não expõe materiais de vestuário reconhecíveis para recoloração.</p>}
-        <p className="mt-4 text-xs leading-5 text-white/40">As cores alteram materiais já presentes. Não há catálogo de camisetas, jaquetas, calças ou calçados alternativos nestes assets.</p>
-      </>;
-    }
-    const supportedParts = capabilities.parts;
-    if (!supportedParts.length) return <p className="rounded-xl bg-white/[0.04] p-3 text-sm leading-5 text-white/50">Este modelo não possui acessórios independentes identificados para seleção.</p>;
-    return <div className="space-y-2">{supportedParts.map((part) => <label key={part} className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/[0.035] px-3 py-3 text-sm text-white/80"><span>{part === "hat" ? "Chapéu" : "Bolsa tiracolo"}</span><input type="checkbox" checked={draft.parts[part] ?? true} onChange={(event) => setDraft((current) => ({ ...current, parts: { ...current.parts, [part]: event.target.checked } }))} className="h-4 w-4 accent-fuchsia-300" /></label>)}</div>;
+    if (category === "face") return <div className="space-y-5">{renderMorphs(["eyeGrow", "smile", "noseSneer", "browRaise", "squint", "lookLeft", "lookRight"], "Olhos, expressão e olhar") || <p className="rounded-xl bg-white/[0.04] p-3 text-sm leading-5 text-white/50">Esta base não tem morphs faciais disponíveis.</p>}</div>;
+    if (category === "skin") return <div className="space-y-3">{colorEditor("skin") || <p className="rounded-xl bg-white/[0.04] p-3 text-sm text-white/50">Pele independente indisponível nesta base.</p>}{colorEditor("eyes") || <p className="rounded-xl bg-white/[0.04] p-3 text-sm text-white/50">Íris recolorível indisponível nesta base.</p>}{capabilities.colors.includes("skin") && <label className="block text-sm text-white/75"><span className="mb-2 flex justify-between"><span>Rugosidade da pele</span><span className="text-white/40">{skinRoughness.toFixed(2)}</span></span><input aria-label="Rugosidade da pele" type="range" min="0.25" max="1" step="0.01" value={skinRoughness} onChange={(event) => setDraft((current) => ({ ...current, skinRoughness: Number(event.target.value) }))} className="w-full accent-fuchsia-300" /></label>}</div>;
+    if (category === "hair") return <div className="space-y-3">{colorEditor("hair")}{colorEditor("beard")}{colorEditor("mustache")}</div>;
+    if (category === "body") return <p className="rounded-xl bg-white/[0.04] p-3 text-sm leading-5 text-white/50">Esta base não expõe controles anatômicos. A base Ara oferece altura, peso, musculatura e proporções.</p>;
+    if (category === "clothing") return <div className="space-y-3">{["upper", "lower", "shoes"].filter((slot) => capabilities.colors.includes(slot)).map(colorEditor)}<p className="text-xs leading-5 text-white/45">A troca de peças e os estilos de roupa estão disponíveis na base Ara.</p></div>;
+    return <p className="rounded-xl bg-white/[0.04] p-3 text-sm leading-5 text-white/50">Acessórios independentes estão disponíveis na base Ara.</p>;
   };
-
   return <div className="min-h-screen bg-[#090811] text-white">
     <header className="flex h-16 items-center justify-between border-b border-white/10 px-5 sm:px-8">
       <Link to="/" className="inline-flex items-center gap-2 text-sm text-white/60 hover:text-white"><ArrowLeft className="h-4 w-4"/>Início</Link>
       <div className="text-center"><p className="text-[10px] uppercase tracking-[0.3em] text-fuchsia-200/45">Estúdio de personagens</p><h1 className="text-sm font-medium">Personalizar aparência</h1></div>
-      <div className="flex gap-2"><button onClick={cancel} className="rounded-full border border-white/15 px-4 py-2 text-xs text-white/65 hover:bg-white/5">Cancelar</button><button disabled={saving || loadingModel} onClick={save} className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-slate-900 disabled:opacity-40"><Save className="h-3.5 w-3.5"/>{saving ? "Salvando…" : "Salvar"}</button></div>
+      <div className="flex gap-2">{selectedCharacter?.custom_character && <><button onClick={duplicateCharacter} className="rounded-full border border-white/15 px-3 py-2 text-xs text-white/65 hover:bg-white/5" title="Duplicar personagem"><Copy className="h-3.5 w-3.5"/></button><button onClick={deleteCharacter} className="rounded-full border border-rose-200/20 px-3 py-2 text-xs text-rose-100/75 hover:bg-rose-950/50" title="Excluir personagem"><Trash2 className="h-3.5 w-3.5"/></button></>}<button onClick={cancel} className="rounded-full border border-white/15 px-4 py-2 text-xs text-white/65 hover:bg-white/5">Descartar</button><button disabled={saving || loadingModel} onClick={save} className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-slate-900 disabled:opacity-40"><Save className="h-3.5 w-3.5"/>{saving ? "Salvando…" : "Salvar"}</button></div>
     </header>
     <main className="grid min-h-[calc(100vh-4rem)] grid-cols-1 lg:grid-cols-[245px_minmax(350px,1fr)_340px]">
       <aside className="border-b border-white/10 bg-[#0d0c16] p-4 lg:border-b-0 lg:border-r lg:p-5">
         <div className="mb-4 flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-white/40"><Users className="h-3.5 w-3.5"/>Personagens</div>
+        <button type="button" onClick={createCharacter} className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-fuchsia-200 px-3 py-3 text-sm font-semibold text-slate-950 hover:bg-fuchsia-100"><Plus className="h-4 w-4"/>Criar personagem</button>
         <button onClick={() => setSelectedKey("player")} className={`mb-2 flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left ${isPlayer ? "border-fuchsia-200/40 bg-fuchsia-200/10" : "border-white/8 bg-white/[0.025] hover:bg-white/[0.06]"}`}><span className="grid h-9 w-9 place-items-center rounded-lg bg-fuchsia-200/10 text-fuchsia-100"><UserRound className="h-4 w-4"/></span><span><span className="block text-sm">Meu avatar</span><span className="block text-[11px] text-white/40">Perfil do jogador</span></span></button>
         <div className="my-4 border-t border-white/8"/>
-        <p className="mb-2 text-[10px] uppercase tracking-[0.18em] text-white/35">NPCs</p>
+        <p className="mb-2 text-[10px] uppercase tracking-[0.18em] text-white/35">Personagens e NPCs</p>
         <div className="space-y-1">{characters === null ? <div className="flex items-center gap-2 p-3 text-xs text-white/40"><LoaderCircle className="h-4 w-4 animate-spin"/>Carregando…</div> : characters.length === 0 ? <p className="p-3 text-xs text-white/40">Nenhum NPC cadastrado.</p> : characters.map((character) => <button key={character.id} onClick={() => setSelectedKey(character.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${selectedKey === character.id ? "bg-white/10 text-white" : "text-white/60 hover:bg-white/[0.045] hover:text-white"}`}><span className="grid h-8 w-8 place-items-center rounded-full bg-white/8 text-xs">{character.name?.slice(0, 1)?.toUpperCase() || "?"}</span><span className="min-w-0"><span className="block truncate text-sm">{character.name}</span><span className="block text-[10px] text-white/35">Perfil individual</span></span></button>)}</div>
       </aside>
       <section className="relative min-h-[54vh] overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,rgba(126,93,166,0.22),transparent_58%)] lg:min-h-0">
         <div ref={canvasHostRef} className="absolute inset-0" />
-        <div className="pointer-events-none absolute left-5 top-5"><p className="text-xs uppercase tracking-[0.22em] text-white/35">Editando</p><h2 className="mt-1 text-2xl font-light tracking-wide">{title}</h2></div>
-        {isPlayer && <div className="absolute right-4 top-4 flex rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur"><button onClick={() => setPlayerModel("production")} className={`rounded-full px-3 py-1.5 text-[11px] ${modelId === "production" ? "bg-white text-slate-900" : "text-white/65"}`}>Produção</button><button onClick={() => setPlayerModel("einar")} className={`rounded-full px-3 py-1.5 text-[11px] ${modelId === "einar" ? "bg-white text-slate-900" : "text-white/65"}`}>Einar</button></div>}
+        <div className="absolute left-5 top-5"><p className="text-xs uppercase tracking-[0.22em] text-white/35">Editando</p>{isPlayer ? <h2 className="mt-1 text-2xl font-light tracking-wide">{title}</h2> : <input aria-label="Nome do personagem" value={draftName} onChange={(event) => setDraftName(event.target.value)} className="mt-1 w-full max-w-sm border-b border-white/20 bg-transparent py-1 text-2xl font-light tracking-wide text-white outline-none focus:border-fuchsia-200" />}</div>
+        {(!selectedCharacter || !(selectedCharacter.map_vrm_id || selectedCharacter.vrm_id)) && <div className="absolute right-4 top-4"><label className="block text-[10px] uppercase tracking-wider text-white/45">Ara 3D Gen<select aria-label="Gênero do personagem" value={modelId} onChange={(event) => setPlayerModel(event.target.value)} className="mt-1 block rounded-xl border border-white/10 bg-[#171622] px-3 py-2 text-xs text-white"><option value="ara3d-male">Masculino</option><option value="ara3d-female">Feminino</option></select></label></div>}
+        <div className="absolute bottom-16 left-1/2 flex -translate-x-1/2 flex-wrap justify-center gap-1 rounded-xl border border-white/10 bg-black/45 p-1 backdrop-blur"><button onClick={() => frameCamera("full")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">Corpo</button><button onClick={() => frameCamera("face")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">Rosto</button><button onClick={() => frameCamera("quarter")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">3/4</button><button onClick={() => frameCamera("side")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">Perfil</button></div>
         <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-black/35 px-4 py-2 text-[11px] text-white/55 backdrop-blur"><RotateCcw className="h-3 w-3"/>Arraste para girar · role para aproximar</div>
-        {loadingModel && <div className="absolute inset-0 grid place-items-center bg-[#11101b]/65 backdrop-blur-sm"><div className="flex items-center gap-3 rounded-full border border-white/10 bg-black/30 px-5 py-3 text-sm text-white/75"><LoaderCircle className="h-4 w-4 animate-spin"/>Carregando modelo 3D{modelId === "einar" ? " · arquivo experimental grande" : ""}</div></div>}
+        {loadingModel && <div className="absolute inset-0 grid place-items-center bg-[#11101b]/65 backdrop-blur-sm"><div className="flex items-center gap-3 rounded-full border border-white/10 bg-black/30 px-5 py-3 text-sm text-white/75"><LoaderCircle className="h-4 w-4 animate-spin"/>Gerando personagem Ara 3D…</div></div>}
         {error && <div role="alert" className="absolute bottom-16 left-1/2 max-w-[85%] -translate-x-1/2 rounded-xl border border-rose-200/20 bg-rose-950/75 px-4 py-3 text-sm text-rose-100">{error}</div>}
       </section>
       <aside className="border-t border-white/10 bg-[#0d0c16] p-4 lg:border-l lg:border-t-0 lg:p-5">
-        <div className="grid grid-cols-4 gap-1 rounded-xl bg-white/[0.035] p-1">{CATEGORIES.map((item) => <button key={item.id} onClick={() => setCategory(item.id)} className={`rounded-lg px-1.5 py-2 text-[10px] ${category === item.id ? "bg-white/10 text-white" : "text-white/40 hover:text-white/75"}`}>{item.label}</button>)}</div>
-        <div className="mt-5"><h3 className="font-display text-xl">{CATEGORIES.find((item) => item.id === category)?.label}</h3><p className="mb-4 mt-1 text-xs leading-5 text-white/40">As opções aparecem somente quando o modelo atual declara o recurso correspondente.</p>{content()}</div>
-        <div className="mt-6 rounded-xl border border-white/8 bg-white/[0.025] p-3"><p className="text-[10px] uppercase tracking-[0.15em] text-white/35">Modelo atual</p><p className="mt-1 text-sm text-white/75">{modelId === "einar" ? "Einar · Blender Studio" : modelId === "vrm" ? "VRM do personagem" : "Avatar de produção"}</p>{modelId === "einar" && <p className="mt-1 text-[10px] leading-4 text-amber-100/50">CC BY · Blender Foundation · a prévia carrega o GLB experimental de 247 MB sob demanda.</p>}</div>
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.035] p-1">{CATEGORIES.map((item) => <button key={item.id} onClick={() => setCategory(item.id)} className={`rounded-lg px-1.5 py-2 text-[10px] ${category === item.id ? "bg-white/10 text-white" : "text-white/40 hover:text-white/75"}`}>{item.label}</button>)}</div>
+        <div className="mt-5"><h3 className="font-display text-xl">{CATEGORIES.find((item) => item.id === category)?.label}</h3><p className="mb-4 mt-1 text-xs leading-5 text-white/40">As opções aparecem somente quando a base declara o recurso correspondente.</p>{renderCategoryContent()}</div>
+        <div className="mt-6 rounded-xl border border-white/8 bg-white/[0.025] p-3"><p className="text-[10px] uppercase tracking-[0.15em] text-white/35">Criador atual</p><p className="mt-1 text-sm text-white/75">Ara 3D Gen · {modelId === "ara3d-female" ? "personagem feminino" : "personagem masculino"}</p></div>
       </aside>
     </main>
   </div>;

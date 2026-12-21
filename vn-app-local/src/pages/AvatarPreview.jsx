@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { Character } from "@/lib/localdb";
 import { getVrm } from "@/lib/vrmStore";
 import { createAvatarModel } from "@/lib/avatarModel3d";
+import { applyCustomization, generateAra3DAvatar, normalizeCustomization } from "@/lib/avatarCustomization";
 
 export default function AvatarPreview() {
   const mountRef = useRef(null);
@@ -81,7 +82,7 @@ export default function AvatarPreview() {
     const scene = sceneRef.current;
     const character = characters.find((item) => item.id === selectedId);
     if (!scene || !character) return undefined;
-    let cancelled = false, texture = null, model = null, vrm = null, vrmUtils = null;
+    let cancelled = false, texture = null, model = null, vrm = null, vrmUtils = null, araAvatar = null;
     const install = (loadedTexture) => {
       if (cancelled) { loadedTexture?.dispose();return; }
       texture = loadedTexture || null;
@@ -96,16 +97,32 @@ export default function AvatarPreview() {
       else install(null);
     };
     const mapVrmId = character.map_vrm_id || character.vrm_id;
-    const modelFile = mapVrmId ? getVrm(mapVrmId) : fetch('/models/map-avatar-rigged.glb').then((response) => response.ok ? response.blob() : null);
+    const appearance = normalizeCustomization(character.avatar_customization, mapVrmId ? "vrm" : "production");
+    const modelPath = "/models/map-avatar-rigged.glb";
+    if (appearance.modelId === "ara3d-male" || appearance.modelId === "ara3d-female") {
+      generateAra3DAvatar(appearance, character.name).then((generated) => {
+        araAvatar = generated;
+        const asset = generated.scene;
+        if (cancelled) { generated.dispose();return; }
+        asset.traverse((object) => { if (object.isMesh) { object.castShadow = true;object.receiveShadow = true; } });
+        const bounds = new THREE.Box3().setFromObject(asset),height = bounds.getSize(new THREE.Vector3()).y || 1.78,scale = 1.78 / height * appearance.scale;
+        model = new THREE.Group();model.add(asset);model.scale.set(scale * appearance.body.width, scale * appearance.body.height, scale * appearance.body.depth);
+        model.position.y = -bounds.min.y * scale * appearance.body.height;model.rotation.y = Math.PI;
+        scene.add(model);setStatus(`${character.name} · Ara 3D · arraste para examinar frente, perfil e costas`);
+      }).catch(() => { if (!cancelled) loadPortrait(); });
+      return () => { cancelled = true;if (model) { scene.remove(model);if (araAvatar) araAvatar.dispose(); }texture?.dispose(); };
+    }
+    const modelFile = mapVrmId ? getVrm(mapVrmId) : fetch(modelPath).then((response) => response.ok ? response.blob() : null);
     if (modelFile) {
       modelFile.then(async (file) => {
         if (!file) throw new Error("Modelo 3D do mapa nao encontrado.");
-        const [{ GLTFLoader }, vrmApi] = await Promise.all([
+        const [{ GLTFLoader }, { MeshoptDecoder }, vrmApi] = await Promise.all([
           import("three/examples/jsm/loaders/GLTFLoader.js"),
+          import("three/examples/jsm/libs/meshopt_decoder.module.js"),
           file.name?.toLowerCase().endsWith(".vrm") ? import("@pixiv/three-vrm") : Promise.resolve(null),
         ]);
         vrmUtils = vrmApi?.VRMUtils;
-        const loader = new GLTFLoader();
+        const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
         if (vrmApi) loader.register((parser) => new vrmApi.VRMLoaderPlugin(parser));
         const gltf = await loader.parseAsync(await file.arrayBuffer(), "");
         const loaded = gltf.userData.vrm;
@@ -113,13 +130,14 @@ export default function AvatarPreview() {
         if (!asset) throw new Error("Modelo 3D invalido.");
         if (cancelled) { if (loaded) vrmUtils?.deepDispose(asset); return; }
         if (loaded) vrmApi.VRMUtils.rotateVRM0(loaded);
+        applyCustomization(asset, appearance, loaded ? "vrm" : appearance.modelId);
         asset.traverse((object) => { if (object.isMesh) { object.castShadow = true;object.receiveShadow = true; } });
         asset.updateMatrixWorld(true);
         const bounds = new THREE.Box3().setFromObject(asset);
         const height = bounds.getSize(new THREE.Vector3()).y || 1.78;
-        const scale = 1.78 / height;
-        model = new THREE.Group();model.add(asset);model.scale.setScalar(scale);
-        model.position.y = -bounds.min.y * scale;model.rotation.y = Math.PI;
+        const scale = 1.78 / height * appearance.scale;
+        model = new THREE.Group();model.add(asset);model.scale.set(scale * appearance.body.width, scale * appearance.body.height, scale * appearance.body.depth);
+        model.position.y = -bounds.min.y * scale * appearance.body.height;model.rotation.y = Math.PI;
         vrm = loaded || null;scene.add(model);
         setStatus(`${character.name} - modelo rigado; arraste para examinar frente, perfil e costas`);
       }).catch(() => { if (!cancelled) loadPortrait(); });
@@ -128,7 +146,8 @@ export default function AvatarPreview() {
       cancelled = true;
       if (model) {
         scene.remove(model);
-        if (vrm) vrmUtils?.deepDispose(vrm.scene);
+        if (araAvatar) araAvatar.dispose();
+        else if (vrm) vrmUtils?.deepDispose(vrm.scene);
         else model.traverse((object) => { object.geometry?.dispose();if (Array.isArray(object.material)) object.material.forEach((m) => m.dispose());else object.material?.dispose(); });
       }
       texture?.dispose();
@@ -155,7 +174,6 @@ export default function AvatarPreview() {
         <div><h1 className="text-sm font-semibold">Estúdio de inspeção 3D</h1><p className="text-xs text-slate-600">Modelo parado · câmera livre · sem a movimentação do mapa</p></div>
       </div>
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/50 bg-white/85 p-2 shadow-lg backdrop-blur">
-        <Link to="/avatar-prototype" className="rounded-xl bg-slate-900 px-3 py-2 text-sm text-white hover:bg-slate-700">Protótipo humano</Link>
         <label className="flex items-center gap-2 px-2 text-xs font-medium"><UserRound className="h-4 w-4"/><span className="sr-only">Personagem</span>
           <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)} className="max-w-52 rounded-lg bg-transparent px-2 py-2 text-sm outline-none">
             {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}

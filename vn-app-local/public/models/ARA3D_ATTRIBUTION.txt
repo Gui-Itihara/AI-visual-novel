@@ -1,0 +1,24 @@
+Ara 3D Gen runtime and generated character assets
+
+Code dependency: ara3d 0.30.0, MIT License. The library includes its browser
+generation worker in the bundled module. Source and license:
+https://github.com/olatunde85/3d-gen
+
+Generated character meshes, morph targets, clothing, hair and textures are
+loaded at runtime from the version-pinned ara3d-data CDN. Ara's library docs
+identify the character data as MakeHuman graphical assets under CC0 1.0.
+MakeHuman's code licenses (AGPL/GPL) do not apply to the generated graphical
+assets. Individual third-party/community assets remain subject to their own
+asset headers; the editor only offers garment and accessory IDs supported by
+the installed Ara schema/catalog.
+
+Animations are sourced from the CMU Graphics Lab Motion Capture Database.
+CMU states that the data may be used in research and commercial products, but
+may not be resold directly, including in converted form. Please credit the
+source as: "The data used in this project was obtained from mocap.cs.cmu.edu."
+Database: http://mocap.cs.cmu.edu/
+
+Ara documentation and data hosting details:
+https://ara3dgen.com/docs/library/
+MakeHuman asset license:
+https://www.makehumancommunity.org/about/license.html

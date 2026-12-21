@@ -13,6 +13,7 @@ import { ArrowLeft, Pencil, Send, Loader2, History } from "lucide-react";
 
 // Carregado só quando o personagem tem modelo 3D.
 const VrmAvatar = lazy(() => import("@/components/vn/VrmAvatar"));
+const Character3DAvatar = lazy(() => import("@/components/vn/Character3DAvatar"));
 const MAP_SCENE_KEY="vn_map_scene_snapshot";
 
 export default function Novel() {
@@ -34,6 +35,7 @@ export default function Novel() {
   const [videoNeedsClick, setVideoNeedsClick] = useState(false);
   const talkingVideoRef = useRef(null);
   const [vrmFailed, setVrmFailed] = useState(false);
+  const [customAvatarFailed, setCustomAvatarFailed] = useState(false);
   const [savedMapScene]=useState(()=>{try{return sessionStorage.getItem(MAP_SCENE_KEY)||"";}catch{return "";}});
 
   // Carrega o modelo do Ollama já na abertura, para a 1ª resposta não esperar.
@@ -41,6 +43,8 @@ export default function Novel() {
 
   useEffect(() => {
     if (!id) return;
+    setCustomAvatarFailed(false);
+    setVrmFailed(false);
     Character.get(id).then(setCharacter);
     Message.filter({ character_id: id }, "created_date").then((ms) => {
       setMessages(ms);
@@ -161,6 +165,20 @@ ${character.name}:`,
     );
   }
 
+  // Preserve an existing character portrait in conversations after Ara customization.
+  const portrait = (
+    <AnimatedCharacter
+      avatarUrl={character.avatar_url}
+      name={character.name}
+      isTalking={isTalking}
+      face={character.avatar_face}
+      emotion={emotion}
+      talkMode={talkMode}
+      thinking={waiting || renderingVideo}
+      talkText={line}
+    />
+  );
+
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#080711]">
       {/* Background scene */}
@@ -188,6 +206,10 @@ ${character.name}:`,
             >Reproduzir resposta</button>
           )}
         </div>
+      ) : character.custom_character && character.avatar_url ? (
+        portrait
+      ) : character.custom_character && !customAvatarFailed ? (
+        <Suspense fallback={null}><Character3DAvatar character={character} onError={(err) => { setCustomAvatarFailed(true);setError(err?.message || "Falha ao abrir o avatar 3D."); }} /></Suspense>
       ) : character.vrm_id && !vrmFailed ? (
         <Suspense fallback={null}>
           <VrmAvatar
@@ -201,18 +223,7 @@ ${character.name}:`,
             }}
           />
         </Suspense>
-      ) : (
-        <AnimatedCharacter
-          avatarUrl={character.avatar_url}
-          name={character.name}
-          isTalking={isTalking}
-          face={character.avatar_face}
-          emotion={emotion}
-          talkMode={talkMode}
-          thinking={waiting || renderingVideo}
-          talkText={line}
-        />
-      )}
+      ) : portrait}
 
       {/* UI layer */}
       <div className="relative flex min-h-screen flex-col">

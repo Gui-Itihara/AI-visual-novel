@@ -21,7 +21,7 @@ function findBone(root, aliases) {
 }
 
 /** Small, reversible X-axis gait on known deform bones; unsupported bones are skipped. */
-export function createAvatarLocomotion(root, { mechanicalRightArm = false } = {}) {
+export function createAvatarLocomotion(root) {
   const bones = Object.fromEntries(Object.entries(BONE_ALIASES).map(([key, aliases]) => {
     const bone = findBone(root, aliases);
     return [key, bone ? { bone, rest: bone.rotation.clone() } : null];
@@ -49,9 +49,9 @@ export function createAvatarLocomotion(root, { mechanicalRightArm = false } = {}
       set("leftKnee", kneeBend);
       set("rightKnee", Math.max(0, Math.sin(phase + Math.PI + 0.55)) * gait * (running ? 0.24 : 0.12));
       set("leftArm", armSwing);
-      if (!mechanicalRightArm) set("rightArm", -armSwing);
+      set("rightArm", -armSwing);
       set("leftElbow", -gait * 0.08);
-      if (!mechanicalRightArm) set("rightElbow", -gait * 0.08);
+      set("rightElbow", -gait * 0.08);
       set("spine", Math.sin(phase * 2) * gait * 0.018, Math.sin(phase) * gait * 0.012);
       if (bones.spine && gait < 0.01) {
         bones.spine.bone.rotation.x = bones.spine.rest.x + Math.sin(phase * 0.7) * 0.012;
