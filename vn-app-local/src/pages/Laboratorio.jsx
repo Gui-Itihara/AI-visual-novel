@@ -19,6 +19,9 @@ import { ACTIVITY_LABELS, affordancesFor } from "@/lib/npcSimulation/affordances
 import { NEED_KEYS } from "@/lib/npcSimulation/needs";
 import { LAB_LAYOUT, LAB_TILE, LAB_OBJECTS, labChairs, labNavigationOptions, LAB_WALLS, LAB_TREES, LAB_RAMP, LAB_SPAWN, labDestinations, labHeightAt } from "@/lib/labWorld";
 
+import LabSocialPanel from "@/components/LabSocialPanel";
+import { tickAction } from "@/lib/npcSimulation/socialBrain";
+
 const NEEDS = { hunger: "Fome (saciedade)", energy: "Energia", hygiene: "Higiene", social: "Socialização", fun: "Diversão", comfort: "Conforto" };
 const TRAITS = { curiosity: "Curiosidade", activity: "Atividade", sociability: "Sociabilidade", organization: "Organização" };
 const PHASES = { approach: "indo até o objeto", align: "alinhando", enter: "assumindo a postura", active: "em uso", exit: "levantando / encerrando" };
@@ -185,6 +188,9 @@ export default function Laboratorio() {
       },
     };
 
+    const env = { nav, ctx, destinations, hour: () => hour, playerPos: () => controls.target };
+    api.current.social = { person, env, approach: () => { const to = nav.nearestFree(controls.target); if (to && !person.interaction && !person.command) go(to, { type: "go_to" }); } };
+
     // Clique curto no chão define o destino; arrastar gira a câmera.
     const ray = new THREE.Raycaster(); let down = null;
     const onDown = (e) => { down = [e.clientX, e.clientY]; };
@@ -212,7 +218,7 @@ export default function Laboratorio() {
       const { autonomy, running } = uiRef.current;
       person.nextThink -= dt; person.wait -= dt;
       if (autonomy && person.nextThink <= 0) { person.nextThink = 5; if (person.interaction?.phase === "active" && shouldAbandon(person, hour)) stop(); }
-      if (autonomy && !person.interaction && person.activity === "idle" && person.wait <= 0 && mayRunAutonomy({ command: person.command, urgentNeed: urgentNeed(person) })) {
+      if (autonomy && !person.interaction && person.activity === "idle" && person.wait <= 0 && mayRunAutonomy({ command: person.command, urgentNeed: urgentNeed(person), playerConversationActive: person.playerConversationActive })) {
         const free = destinations.filter((d) => !ctx.reservations.has(d.use.key || d.slotId));
         // A Utility AI escolhe; a execução passa pelo mesmo fluxo do painel.
         if (decideNpcActivity(person, free, [person], hour, (a, b) => nav.findPath(a, b))) {
@@ -235,6 +241,10 @@ export default function Laboratorio() {
         if (!person.interaction && person.activity === "walk" && !person.path.length) { person.activity = "idle"; person.wait = 3; if (person.command?.type === "go_to") person.command = null; }
       }
       const failure = tickInteraction(person, dt, gameHours * 60, ctx);
+      const social = tickAction(person, env);
+      if (social) (person.socialEvents ||= []).push(social);
+      // Em conversa e parado, o NPC olha para o jogador.
+      if (person.playerConversationActive && !person.interaction && person.activity === "idle") turnToward(person, Math.atan2(controls.target.x - person.pos.x, controls.target.z - person.pos.z), dt, 4);
       if (failure) { message = failure.message; person.command = null; }
       else if (!person.interaction && !person.pending && person.command?.type === "go_to" && person.activity === "idle") person.command = null;
     };
@@ -309,6 +319,7 @@ export default function Laboratorio() {
         <Link to="/" className="rounded bg-[#123c3a] px-3 py-2">Voltar</Link>
         <button className="rounded bg-[#123c3a] px-3 py-2" onClick={() => setOpen((o) => !o)}>{open ? "Ocultar painel" : "Mostrar painel"}</button>
       </header>
+      {view && character && <LabSocialPanel key={`${character.id}:${run}`} character={character} lab={api} />}
       {(error || character === null) && <p className="absolute bottom-3 left-3 rounded bg-rose-900 p-3 text-sm">{error || "Crie um personagem no editor para usar o laboratório."}</p>}
       {open && view && (
         <aside className="absolute inset-x-0 bottom-0 max-h-[45%] overflow-y-auto bg-[#0d2423]/95 p-3 text-xs sm:inset-y-0 sm:left-auto sm:w-80 sm:max-h-none">

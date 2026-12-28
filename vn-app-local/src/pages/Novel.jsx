@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Character, Message } from "@/lib/localdb";
 import { invokeLLM, invokeLLMStream, warmUpModel } from "@/lib/ollama";
 import { speak, stopSpeaking } from "@/lib/speech";
+import { buildChatPrompt } from "@/lib/conversation";
 import { parseEmotionReply, guessEmotion } from "@/lib/emotion";
 import { Image } from "@/components/ui/image";
 import DialogueBox from "@/components/vn/DialogueBox";
@@ -170,19 +171,7 @@ export default function Novel({ embedded=false, characterId: embeddedCharacterId
 
     try {
       const reply = intent ? `[neutro] ${actionReply}` : await invokeLLMStream(
-        `Você é ${character.name}, um personagem de visual novel. Personalidade: ${character.persona}
-Cenário atual: ${fromMap && place ? place : character.scene_name || "indefinido"}.
-Contexto social e narrativo persistente (use apenas quando for relevante; preserve a voz e personalidade descritas acima):
-${narrative.prompt}
-Regras da resposta:
-1. Comece SEMPRE com UMA tag de emoção entre colchetes, escolhendo exatamente uma destas: [neutro] [feliz] [triste] [bravo] [surpreso] [envergonhado]. A tag deve refletir a reação do personagem ao que o Jogador acabou de dizer.
-2. Depois da tag, responda em português, em primeira pessoa, com 1 a 3 frases naturais e imersivas, mantendo sempre o personagem. Não use asteriscos nem descrições narrativas longas.
-Exemplo: [envergonhado] Ah... você acha mesmo isso de mim?
-
-Conversa até agora:
-${history}
-
-${character.name}:`,
+        buildChatPrompt({ character, place: fromMap ? place : "", narrativePrompt: narrative.prompt, history }),
         (_chunk, fullSoFar) => {
           const parsed = parseEmotionReply(fullSoFar);
           if(activeIdRef.current===id){if (parsed.emotion) setEmotion(parsed.emotion);setMessages((m) => m.map((msg) => (msg.id === tempId ? { ...msg, content: parsed.text } : msg)));}
