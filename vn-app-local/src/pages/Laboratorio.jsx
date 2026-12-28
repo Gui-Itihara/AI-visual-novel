@@ -20,7 +20,7 @@ import { NEED_KEYS } from "@/lib/npcSimulation/needs";
 import { LAB_LAYOUT, LAB_TILE, LAB_OBJECTS, labChairs, labNavigationOptions, LAB_WALLS, LAB_TREES, LAB_RAMP, LAB_SPAWN, labDestinations, labHeightAt } from "@/lib/labWorld";
 
 import LabSocialPanel from "@/components/LabSocialPanel";
-import { tickAction } from "@/lib/npcSimulation/socialBrain";
+import { cancelIntent, openIntent, tickAction } from "@/lib/npcSimulation/socialBrain";
 
 const NEEDS = { hunger: "Fome (saciedade)", energy: "Energia", hygiene: "Higiene", social: "Socialização", fun: "Diversão", comfort: "Conforto" };
 const TRAITS = { curiosity: "Curiosidade", activity: "Atividade", sociability: "Sociabilidade", organization: "Organização" };
@@ -164,16 +164,17 @@ export default function Laboratorio() {
       return result.ok;
     };
     api.current = {
-      stop: () => stop(),
-      wait: () => stop({ type: "wait" }),
-      follow: () => { stop({ type: "follow" }); },
-      perform,
+      stop: () => { cancelIntent(person, "interrompida pelo painel"); stop(); },
+      wait: () => { cancelIntent(person, "o jogador mandou esperar"); stop({ type: "wait" }); },
+      follow: () => { cancelIntent(person, "o jogador mandou seguir"); stop({ type: "follow" }); },
+      perform: (d, id) => { cancelIntent(person, "outra atividade solicitada"); return perform(d, id); },
       need: (k, v) => { person.needs = { ...person.needs, [k]: v }; person.simulation.needs = person.needs; },
       trait: (k, v) => { person.personality = { ...person.personality, [k]: v }; },
       hour: (v) => { hour = v; },
       order: (text) => {
         const intent = interpretPlayerIntent(text);
         if (!intent) return "Não reconheci uma ordem nessa frase.";
+        cancelIntent(person, "nova ordem");
         let ok = true;
         const find = (kind) => destinations.find((d) => d.buildingKind === kind && (kind !== "home" || d.actions.includes("sleep")));
         if (intent.type === "follow") api.current.follow();
@@ -199,7 +200,7 @@ export default function Laboratorio() {
       const r = renderer.domElement.getBoundingClientRect();
       ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
       const hit = ray.intersectObjects(floors)[0];
-      if (hit) go(nav.nearestFree(hit.point) || hit.point, { type: "go_to" });
+      if (hit) cancelIntent(person, "destino escolhido no chão"), go(nav.nearestFree(hit.point) || hit.point, { type: "go_to" });
     };
     renderer.domElement.addEventListener("pointerdown", onDown);
     renderer.domElement.addEventListener("pointerup", onUp);
@@ -218,7 +219,8 @@ export default function Laboratorio() {
       const { autonomy, running } = uiRef.current;
       person.nextThink -= dt; person.wait -= dt;
       if (autonomy && person.nextThink <= 0) { person.nextThink = 5; if (person.interaction?.phase === "active" && shouldAbandon(person, hour)) stop(); }
-      if (autonomy && !person.interaction && person.activity === "idle" && person.wait <= 0 && mayRunAutonomy({ command: person.command, urgentNeed: urgentNeed(person), playerConversationActive: person.playerConversationActive })) {
+      const reserved = openIntent(person) && person.socialRun.status !== "suspended";
+      if (autonomy && !reserved && !person.interaction && person.activity === "idle" && person.wait <= 0 && mayRunAutonomy({ command: person.command, urgentNeed: urgentNeed(person), playerConversationActive: person.playerConversationActive })) {
         const free = destinations.filter((d) => !ctx.reservations.has(d.use.key || d.slotId));
         // A Utility AI escolhe; a execução passa pelo mesmo fluxo do painel.
         if (decideNpcActivity(person, free, [person], hour, (a, b) => nav.findPath(a, b))) {

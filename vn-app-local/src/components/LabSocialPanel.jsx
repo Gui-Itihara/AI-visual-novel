@@ -4,10 +4,11 @@ import { parseEmotionReply } from "@/lib/emotion";
 import { buildChatPrompt } from "@/lib/conversation";
 import { applyValidatedTurn, buildNarrativeContext, loadSocialWorld, relationshipFor, relevantMemories, semanticAnalysisPrompt, validateRawProposalJson } from "@/lib/npcSimulation/narrativeState";
 import { relationshipKey } from "@/lib/npcSimulation/relationships";
-import { KIND_LABELS, actionLabel, decide, directiveFor, expressedInterest, interpretMessage, setConversation, startAction, turnEffects, wantsToTalk } from "@/lib/npcSimulation/socialBrain";
+import { KIND_LABELS, actionLabel, decide, directiveFor, expressedInterest, interpretMessage, setConversation, startAction, turnEffects, wantsToTalk, activitiesOnTable, cancelIntent, commitmentPrompt, concludeTurn, replyStance } from "@/lib/npcSimulation/socialBrain";
 import { backgroundAnalysis, withDeadline } from "@/lib/npcSimulation/labTurn";
 
-const STATUS = { accepted: "aceita", started: "iniciada", completed: "concluída", interrupted: "interrompida", impossible: "impossível" };
+const STATUS = { accepted: "aceita", started: "iniciada", suspended: "suspensa", completed: "concluída", cancelled: "cancelada", impossible: "impossível" };
+const STANCE = { accepted: "aceita", declined: "recusada", possibility: "só uma possibilidade" };
 const OUTCOME = { accept: "aceitou", decline: "recusou", alternative: "recusou e propôs outra coisa", none: "só conversar" };
 
 // Tudo aqui vive em memória: o mundo salvo é apenas copiado, nunca gravado.
@@ -88,24 +89,39 @@ export default function LabSocialPanel({ character, lab }) {
       if (!talking) toggle(true);
       say("user", text);
       const { person, env } = api;
-      const msg = interpretMessage(text, { proposal: proposal.current });
+      const msg = interpretMessage(text, { proposal: proposal.current, topic: interest.current });
       const state = world.current.characters[id] || {};
       const context = buildNarrativeContext(world.current, id, character.name);
-      const decision = msg.kind === "confirm" ? { outcome: "accept", action: msg.action, reason: "o jogador topou a proposta dele", factors: [] }
+      if (msg.kind === "cancel") cancelIntent(person, "o jogador cancelou");
+      let decision = msg.kind === "confirm" ? { outcome: "accept", action: msg.action, asked: msg.action, reason: "o jogador topou a proposta dele", factors: [] }
         : decide(msg, { needs: person.needs, personality: person.personality, relation: context.relation, emotions: context.emotions, hour: env.hour(), busy: person.interaction?.action, command: person.command, interest: interest.current });
       proposal.current = decision.alternative || null;
       // A ação começa antes da fala, para a fala saber se ela é possível.
-      const execution = decision.action ? startAction(person, decision.action, env) : null;
+      let execution = decision.action ? startAction(person, decision.action, env) : null;
       const memories = relevantMemories(state, 5).map((m) => m.summary);
       setLast({ msg, decision, execution, memories });
       note(`Mensagem: “${text}”`);
       note(`Interpretação: ${KIND_LABELS[msg.kind]}; ação pedida: ${actionLabel(msg.action)}`);
       note(`Contexto: energia ${Math.round(person.needs.energy)}, saciedade ${Math.round(person.needs.hunger)}, afinidade ${Math.round(context.relation.affinity)}; ${decision.factors.map((f) => `${f.why} (${f.points > 0 ? "+" : ""}${f.points})`).join(", ") || "sem fatores"}`);
       note(`Decisão: ${OUTCOME[decision.outcome]}, ${decision.reason}`);
-      if (execution) { note(`Execução: ${actionLabel(execution.type)} ${STATUS[execution.status]} ${execution.detail}`); if (execution.status === "impossible") say("system", execution.detail); }
+      if (execution) { note(`Execução: ${actionLabel(execution.type)} ${STATUS[execution.status]} ${execution.detail}`); }
       const talk = history([{ role: "user", content: text }]);
-      const { reply, narrative } = await speak(directiveFor(msg, decision, execution), talk, controller);
-      interest.current = expressedInterest(reply);
+      const { reply, narrative } = await speak(`${directiveFor(msg, decision, execution)}\nSeu estado físico real (não invente outro): energia ${Math.round(person.needs.energy)}/100, saciedade ${Math.round(person.needs.hunger)}/100.`, talk, controller);
+      // A fala pode assumir um compromisso que as regras não viram.
+      let classified = null;
+      const table = activitiesOnTable(text, reply);
+      if (reply && !execution && decision.outcome === "none" && table.length && replyStance(reply).stance === "none") {
+        try {
+          const answer = validateRawProposalJson(await withDeadline((signal) => invokeLLM(commitmentPrompt(text, reply, table), { signal, options: { num_predict: 60, temperature: 0 } }), { controller, totalMs: 20000 }));
+          if (answer?.aceitou === true && table.includes(answer.acao)) classified = answer.acao;
+        } catch { note("Não foi possível classificar a fala; nenhuma ação criada por ela"); }
+      }
+      const concluded = concludeTurn(person, env, { decision, execution, reply, classified });
+      if (concluded.execution && !execution) note(`Compromisso na fala: ${actionLabel(concluded.execution.type)} ${STATUS[concluded.execution.status]}`);
+      ({ decision, execution } = concluded);
+      if (execution?.detail) say("system", execution.detail);
+      setLast({ msg, decision, execution, memories });
+      interest.current = replyStance(reply).action || expressedInterest(reply) || msg.action;
       const turn = `lab:${crypto.randomUUID?.() || Math.random()}`;
       const apply = (result) => {
         const effects = turnEffects({ text, reply, msg, decision, analysis: result, existingEvents: world.current.characters[id]?.sharedEvents || [] });
@@ -129,7 +145,7 @@ export default function LabSocialPanel({ character, lab }) {
       const person = lab.current?.social?.person;
       if (!person) return;
       for (const e of person.socialEvents?.splice(0) || []) {
-        const line = e.resumed ? `Retomou a atividade: ${e.resumed}` : `Ação ${STATUS[e.run.status]}: ${actionLabel(e.run.type)}`;
+        const line = e.resumed ? `Retomou a atividade: ${e.resumed}` : `Ação ${STATUS[e.run.status]}: ${actionLabel(e.run.type)}${e.run.detail ? ` (${e.run.detail})` : ""}`;
         note(line); say("system", line);
       }
       const now = live.current;
@@ -161,7 +177,11 @@ export default function LabSocialPanel({ character, lab }) {
           <div ref={end} />
         </> : <>
           <dl>
-            {row("Intenção", last.msg ? KIND_LABELS[last.msg.kind] : "nenhuma")}
+            {row("Intenção", last.msg ? KIND_LABELS[last.msg.kind] || "cancelamento" : "nenhuma")}
+            {row("Aceitação", last.decision ? (last.decision.outcome === "accept" ? "aceita" : STANCE[last.decision.stance] || (last.decision.outcome === "none" ? "nenhum compromisso" : "recusada")) : "nenhuma")}
+            {row("Atividade associada", actionLabel(person?.socialRun?.type))}
+            {row("Prioridade", person?.socialRun ? `acima da autonomia, abaixo de necessidade urgente (${person.socialRun.source === "self" ? "decisão própria" : "pedido do jogador"})` : "nenhuma")}
+            {row("Motivo de falha ou cancelamento", person?.socialRun?.detail || "nenhum")}
             {row("Decisão", last.decision ? `${OUTCOME[last.decision.outcome]}: ${last.decision.reason}` : "nenhuma")}
             {row("Última ação", person?.socialRun ? `${actionLabel(person.socialRun.type)}: ${STATUS[person.socialRun.status]}` : "nenhuma")}
             {row("Emoções", Object.entries(state.emotions || {}).map(([k, v]) => `${k} ${Math.round(v.intensity)}`).join(", ") || "equilibrado")}

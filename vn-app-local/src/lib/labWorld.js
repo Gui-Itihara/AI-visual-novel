@@ -28,7 +28,7 @@ const item = (name, x, z, w, d, h, color, actions, kind, use) => ({ name, x, z, 
 const P = Math.PI;
 const use = (ax, az, yaw, posture = "stand", pose = null, x = ax, z = az, height = 0, extra = {}) => ({ approach: { x: ax, z: az }, anchor: { x, z }, yaw, posture, pose, height, reach: .35, ...extra });
 export const LAB_OBJECTS = [
-  item("Cama", 3, 2, 2, 2.4, .55, "#7d8fc4", ["sleep"], "home", use(4.6, 2.6, 0, "lie", null, 3, 2.9, .62)),
+  item("Cama", 3, 2, 2, 2.4, .55, "#7d8fc4", ["sleep", "rest"], "home", use(4.6, 2.6, 0, "lie", null, 3, 2.9, .62)),
   item("Chuveiro", 8, 1.5, 1, 1, 2, "#9fd3d6", ["shower"], "home", use(8, 2.6, P, "stand", "wash")),
   item("Fogão", 12, 1.3, 1.6, .8, .95, "#cfd3d6", ["cook"], "home", use(12, 2.3, P, "stand", "cook")),
   item("Mesa da cozinha", 16.5, 3, 1.6, 1, .75, "#a9774e", ["eat"], "cafe", use(16.5, 5, P, "sit", "eat", 16.5, 4.1, .45, { chair: true })),
