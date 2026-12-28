@@ -10,15 +10,18 @@ import { createNavigation, AGENT_RADIUS } from "@/lib/npcSimulation/navigation";
 import { setPath, stepAgent, turnToward } from "@/lib/npcSimulation/steering";
 import { attachNpcSimulation, createNpcState, decideNpcActivity, updateNpcNeeds } from "@/lib/npcSimulation/manager";
 import { loadSimulation } from "@/lib/npcSimulation/persistence";
-import { completeActivity, urgentNeed } from "@/lib/npcSimulation/brain";
+import { urgentNeed } from "@/lib/npcSimulation/brain";
+import { cancelInteraction, requestInteraction, tickInteraction } from "@/lib/npcSimulation/interactionFlow";
+import { createPoser } from "@/lib/labPoses";
 import { cruiseSpeed, shouldAbandon } from "@/lib/npcSimulation/behavior";
 import { actionAcknowledgement, interpretPlayerIntent, mayRunAutonomy } from "@/lib/npcSimulation/playerIntent";
 import { ACTIVITY_LABELS, affordancesFor } from "@/lib/npcSimulation/affordances";
 import { NEED_KEYS } from "@/lib/npcSimulation/needs";
-import { LAB_LAYOUT, LAB_TILE, LAB_OBJECTS, LAB_WALLS, LAB_TREES, LAB_RAMP, LAB_SPAWN, labBoxes, labDestinations, labHeightAt } from "@/lib/labWorld";
+import { LAB_LAYOUT, LAB_TILE, LAB_OBJECTS, labChairs, labNavigationOptions, LAB_WALLS, LAB_TREES, LAB_RAMP, LAB_SPAWN, labDestinations, labHeightAt } from "@/lib/labWorld";
 
 const NEEDS = { hunger: "Fome (saciedade)", energy: "Energia", hygiene: "Higiene", social: "Socialização", fun: "Diversão", comfort: "Conforto" };
 const TRAITS = { curiosity: "Curiosidade", activity: "Atividade", sociability: "Sociabilidade", organization: "Organização" };
+const PHASES = { approach: "indo até o objeto", align: "alinhando", enter: "assumindo a postura", active: "em uso", exit: "levantando / encerrando" };
 const LAYERS = { path: "Caminho e waypoints", blocked: "Células bloqueadas", free: "Áreas transitáveis", points: "Pontos de interação", radius: "Raio do corpo" };
 
 // Cria o estado temporário: cópia do salvo; nada daqui é gravado.
@@ -52,7 +55,11 @@ async function loadBody(person) {
   const action = (re) => { const clip = gltf.animations.find((c) => re.test(c.name)); return clip ? mixer.clipAction(clip) : null; };
   Object.assign(person, { mixer, idleAction: action(/idle|rest|stand/i), walkAction: action(/walk/i), runAction: action(/run/i) });
   person.currentAction = person.idleAction; person.idleAction?.play();
-  return { root, ara, lift: -bounds.min.y * scale * look.body.height };
+  const lift = -bounds.min.y * scale * look.body.height;
+  root.position.y = lift; root.updateMatrixWorld(true);
+  const poser = createPoser(model);
+  if (!poser.complete) console.warn("Rig incompleto: poses de sentar/usar indisponíveis.");
+  return { root, ara, lift, poser, hip: poser.hipHeight(lift) };
 }
 
 export default function Laboratorio() {
@@ -95,21 +102,31 @@ export default function Laboratorio() {
     const floor = { g: "#6f9461", s: "#cfc9bb", r: "#484b50" };
     const floors = LAB_LAYOUT.flatMap((row, r) => [...row].map((t, c) => box((c + .5) * LAB_TILE, -.1, (r + .5) * LAB_TILE, LAB_TILE, .2, LAB_TILE, floor[t])));
     LAB_WALLS.forEach((w) => box(w.x, w.h / 2, w.z, w.w, w.h, w.d, w.color));
+    const chair = (x, z, yaw, color = "#8a5a36", w = .5) => {
+      box(x, .41, z, w, .08, .5, color);
+      box(x - Math.sin(yaw) * .28, .75, z - Math.cos(yaw) * .28, w, .6, .08, color);
+    };
     LAB_OBJECTS.forEach((o) => {
-      box(o.x, o.h / 2, o.z, o.w, o.h, o.d, o.color);
-      box(o.x, o.h + .04, o.z - o.d * .3, o.w * .7, .08, o.d * .25, "#f4efe4");
-      label(o.name, o.x, o.h + .55, o.z);
+      if (o.use.back) chair(o.x, o.z, o.use.yaw, o.color, o.w);
+      else {
+        box(o.x, o.h / 2, o.z, o.w, o.h, o.d, o.color);
+        box(o.x, o.h + .04, o.z - o.d * .3, o.w * .7, .08, o.d * .25, "#f4efe4");
+      }
+      label(o.name, o.x, o.h + 1, o.z);
     });
+    labChairs().forEach((c) => chair(c.x, c.z, c.yaw));
+    const book = box(0, -5, 0, .34, .24, .03, "#2f5d8a");
     LAB_TREES.forEach((t) => { box(t.x, 1, t.z, .35, 2, .35, "#6b4a32"); const top = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2, 1), mat("#47704a")); top.position.set(t.x, 2.6, t.z); scene.add(top); });
     const { x0, x1, z0, z1, height } = LAB_RAMP, zc = (z0 + z1) / 2, depth = z1 - z0;
     box((x0 + x1) / 2, height - .06, zc, x1 - x0 - 6, .12, depth, "#b98d5f");
     for (const [x, sign] of [[x0 + 1.5, 1], [x1 - 1.5, -1]]) box(x, height / 2 - .06, zc, Math.hypot(3, height), .12, depth, "#d0a472").rotation.z = sign * Math.atan2(height, 3);
     [["Residência", 10, 14], ["Trabalho e lazer", 33, 5], ["Convivência", 33, 12], ["Mobilidade", 11, 24], ["Observação", 28, 26]].forEach(([t, x, z]) => label(t, x, 3.2, z, 4));
 
-    const nav = createNavigation({ layout: LAB_LAYOUT, tile: LAB_TILE, circles: LAB_TREES, boxes: labBoxes() });
+    const nav = createNavigation(labNavigationOptions());
     const destinations = labDestinations(nav);
     const person = createPerson(character);
     let hour = 9, message = "";
+    const ctx = { nav, reservations: new Map() };
 
     // Camadas de diagnóstico
     const layers = Object.fromEntries(Object.keys(LAYERS).map((k) => { const g = new THREE.Group(); scene.add(g); return [k, g]; }));
@@ -129,15 +146,19 @@ export default function Laboratorio() {
     const ring = new THREE.Mesh(new THREE.RingGeometry(AGENT_RADIUS - .04, AGENT_RADIUS + .04, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#000" }));
     layers.radius.add(ring);
 
-    const stop = (command = null) => { person.command = command; person.interaction = null; person.activity = "idle"; person.wait = 2; person.target = { ...person.pos }; setPath(person, []); };
-    const go = (to, command, interaction = null) => {
+    // Toda ordem espera o personagem se levantar antes de começar.
+    const after = (fn) => { message = ""; cancelInteraction(person, ctx, fn); };
+    const stop = (command = null) => after(() => { person.command = command; person.target = { ...person.pos }; });
+    const go = (to, command) => after(() => {
       const path = nav.findPath(person.pos, to);
-      if (!path.length) { message = "Não há caminho até esse ponto."; return false; }
-      message = ""; person.command = command; person.interaction = interaction; person.target = { x: to.x, z: to.z }; person.activity = "walk"; setPath(person, path); return true;
-    };
+      if (!path.length) { message = "Não há caminho até esse ponto."; person.command = null; return; }
+      person.command = command; person.target = { x: to.x, z: to.z }; person.activity = "walk"; setPath(person, path);
+    });
     const perform = (destination, id) => {
-      const a = affordancesFor(destination).find((x) => x.id === id);
-      return go(destination, { type: "go_to" }, { action: id, effects: a.needs, duration: a.duration, remaining: a.duration, animation: a.animation, place: destination.buildingId, face: destination.face });
+      const result = requestInteraction(person, destination, id, ctx);
+      message = result.message || "";
+      if (result.ok) person.command = { type: "go_to" };
+      return result.ok;
     };
     api.current = {
       stop: () => stop(),
@@ -151,7 +172,7 @@ export default function Laboratorio() {
         const intent = interpretPlayerIntent(text);
         if (!intent) return "Não reconheci uma ordem nessa frase.";
         let ok = true;
-        const find = (kind) => destinations.find((d) => d.buildingKind === kind);
+        const find = (kind) => destinations.find((d) => d.buildingKind === kind && (kind !== "home" || d.actions.includes("sleep")));
         if (intent.type === "follow") api.current.follow();
         else if (intent.type === "wait") api.current.wait();
         else if (["stop_follow", "resume_routine", "stand"].includes(intent.type)) stop();
@@ -190,10 +211,16 @@ export default function Laboratorio() {
       updateNpcNeeds(person, gameHours);
       const { autonomy, running } = uiRef.current;
       person.nextThink -= dt; person.wait -= dt;
-      if (autonomy && person.nextThink <= 0) { person.nextThink = 5; if (shouldAbandon(person, hour)) stop(); }
-      if (autonomy && person.activity === "idle" && person.wait <= 0 && mayRunAutonomy({ command: person.command, urgentNeed: urgentNeed(person) })) {
-        if (!decideNpcActivity(person, destinations, [person], hour, (a, b) => nav.findPath(a, b))) person.wait = 4;
-        else { setPath(person, person.path); person.interaction.face = destinations.find((d) => d.buildingId === person.interaction.place)?.face; }
+      if (autonomy && person.nextThink <= 0) { person.nextThink = 5; if (person.interaction?.phase === "active" && shouldAbandon(person, hour)) stop(); }
+      if (autonomy && !person.interaction && person.activity === "idle" && person.wait <= 0 && mayRunAutonomy({ command: person.command, urgentNeed: urgentNeed(person) })) {
+        const free = destinations.filter((d) => !ctx.reservations.has(d.use.key || d.slotId));
+        // A Utility AI escolhe; a execução passa pelo mesmo fluxo do painel.
+        if (decideNpcActivity(person, free, [person], hour, (a, b) => nav.findPath(a, b))) {
+          const { action, place } = person.interaction;
+          person.interaction = null; person.activity = "idle"; setPath(person, []);
+          const result = requestInteraction(person, destinations.find((d) => d.buildingId === place), action, ctx);
+          message = result.message || "";
+        } else person.wait = 4;
       }
       // "Seguir" acompanha o ponto para onde a câmera olha.
       if (person.command?.type === "follow" && (person.followIn = (person.followIn || 0) - dt) <= 0) {
@@ -201,16 +228,15 @@ export default function Laboratorio() {
         const to = nav.nearestFree(controls.target);
         if (to && Math.hypot(to.x - person.pos.x, to.z - person.pos.z) > 2) go(to, person.command);
       }
-      let result = stepAgent(person, dt, { nav, cruise: running ? 2.8 : cruiseSpeed(person, hour) });
-      if (result === "repath") { setPath(person, nav.findPath(person.pos, person.target), { recovering: true }); if (!person.path.length) result = "failed"; }
-      if (result === "failed") { stop(); message = "Destino inalcançável."; }
-      if (person.activity === "walk" && !person.path.length) {
-        person.activity = person.interaction ? "interacting" : "idle"; person.wait = 3;
-        if (!person.interaction && person.command?.type === "go_to") person.command = null;
-      } else if (person.activity === "interacting") {
-        person.interaction.remaining -= gameHours * 60;
-        if (person.interaction.remaining <= 0) { completeActivity(person); person.command = null; }
+      if (!person.interaction?.phase || person.interaction.phase === "approach") {
+        let result = stepAgent(person, dt, { nav, cruise: running ? 2.8 : cruiseSpeed(person, hour) });
+        if (result === "repath") { setPath(person, nav.findPath(person.pos, person.target), { recovering: true }); if (!person.path.length) result = "failed"; }
+        if (result === "failed") { stop(); message = "Destino inacessível."; }
+        if (!person.interaction && person.activity === "walk" && !person.path.length) { person.activity = "idle"; person.wait = 3; if (person.command?.type === "go_to") person.command = null; }
       }
+      const failure = tickInteraction(person, dt, gameHours * 60, ctx);
+      if (failure) { message = failure.message; person.command = null; }
+      else if (!person.interaction && !person.pending && person.command?.type === "go_to" && person.activity === "idle") person.command = null;
     };
 
     let last = performance.now(), report = 0;
@@ -220,14 +246,20 @@ export default function Laboratorio() {
       const { paused, speed, follow } = uiRef.current;
       // Passos curtos mantêm o pathfinding estável em velocidade alta.
       if (!paused) for (let i = 0; i < Math.ceil(speed); i++) simulate(real * speed / Math.ceil(speed));
-      const walking = person.moveSpeed > .1, y = labHeightAt(person.pos.x, person.pos.z);
-      if (!walking && person.interaction?.face != null && person.activity === "interacting") turnToward(person, person.interaction.face, real, 2.6);
+      const i = person.interaction, spec = i?.spec, blend = i?.blend || 0;
+      const walking = !blend && person.moveSpeed > .1, y = labHeightAt(person.pos.x, person.pos.z);
+      body?.poser.restore();
       updateNpcClips(person, walking);
       const animDt = paused ? 0 : real * speed;
       person.mixer?.update(animDt); body?.ara?.update(animDt);
+      book.position.y = -5;
       if (body) {
-        const sit = person.activity === "interacting" && person.interaction?.animation === "sit" ? -.14 : 0;
-        body.root.position.set(person.pos.x, body.lift + y + sit, person.pos.z); body.root.rotation.y = person.heading;
+        const lie = spec?.posture === "lie" ? blend : 0;
+        const drop = spec?.posture === "sit" ? (spec.height + .09 - body.hip - body.lift) * blend : 0;
+        body.root.position.set(person.pos.x, body.lift + y + drop + lie * spec?.height || body.lift + y + drop, person.pos.z);
+        body.root.rotation.set(-Math.PI / 2 * lie, person.heading, 0, "YXZ");
+        if (spec) body.poser.apply(spec.posture, spec.pose, blend, person.heading, now / 1000);
+        if (spec?.pose === "read" && blend > .9) { book.position.set(person.pos.x + Math.sin(person.heading) * .42, body.lift + 1.2, person.pos.z + Math.cos(person.heading) * .42); book.rotation.set(-.5, person.heading, 0, "YXZ"); }
       }
       for (const k of Object.keys(layers)) layers[k].visible = Boolean(uiRef.current[k]);
       ring.position.set(person.pos.x, y + .05, person.pos.z);
@@ -244,12 +276,13 @@ export default function Laboratorio() {
         setView({
           hour, needs: { ...person.needs }, personality: { ...person.personality }, destinations,
           info: {
-            Atividade: person.activity === "interacting" ? ACTIVITY_LABELS[i.action] : person.activity === "walk" ? "caminhando" : "parado",
+            Atividade: i?.phase === "active" ? ACTIVITY_LABELS[i.action] : person.activity === "walk" ? "caminhando" : i ? PHASES[i.phase] : "parado",
+            Aviso: message || "nenhum",
             Destino: `${person.target.x.toFixed(1)}, ${person.target.z.toFixed(1)}`,
-            Navegação: message || (person.path.length ? `${person.path.length} waypoints` : "sem rota"),
+            Navegação: (person.path.length ? `${person.path.length} waypoints` : "sem rota"),
             Prioridade: NEEDS[priority[0]],
             Motivo: person.command ? `ordem do jogador (${person.command.type})` : person.decision ? `${ACTIVITY_LABELS[person.decision.chosen]}: ${person.decision.reason}, nota ${person.decision.score.toFixed(2)}` : "nenhuma decisão ainda",
-            Objeto: i ? `${ACTIVITY_LABELS[i.action]}, faltam ${Math.ceil(i.remaining)} min` : "nenhum",
+            Objeto: i ? `${PHASES[i.phase]}: ${ACTIVITY_LABELS[i.action]}, faltam ${Math.ceil(i.remaining)} min` : "nenhum",
           },
         });
       }
