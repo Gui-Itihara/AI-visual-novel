@@ -4,7 +4,8 @@ import { parseEmotionReply } from "@/lib/emotion";
 import { buildChatPrompt } from "@/lib/conversation";
 import { applyValidatedTurn, buildNarrativeContext, loadSocialWorld, relationshipFor, relevantMemories, semanticAnalysisPrompt, validateRawProposalJson } from "@/lib/npcSimulation/narrativeState";
 import { relationshipKey } from "@/lib/npcSimulation/relationships";
-import { KIND_LABELS, actionLabel, decide, directiveFor, interpretMessage, setConversation, startAction, turnEffects, wantsToTalk } from "@/lib/npcSimulation/socialBrain";
+import { KIND_LABELS, actionLabel, decide, directiveFor, expressedInterest, interpretMessage, setConversation, startAction, turnEffects, wantsToTalk } from "@/lib/npcSimulation/socialBrain";
+import { backgroundAnalysis, withDeadline } from "@/lib/npcSimulation/labTurn";
 
 const STATUS = { accepted: "aceita", started: "iniciada", completed: "concluída", interrupted: "interrompida", impossible: "impossível" };
 const OUTCOME = { accept: "aceitou", decline: "recusou", alternative: "recusou e propôs outra coisa", none: "só conversar" };
@@ -16,7 +17,9 @@ export default function LabSocialPanel({ character, lab }) {
   const [log, setLog] = useState([]);
   const [input, setInput] = useState("");
   const [talking, setTalking] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [since, setSince] = useState(null);
+  const busy = since !== null;
+  const active = useRef(null), analysis = useRef(null), interest = useRef(null);
   const [tab, setTab] = useState("chat");
   const [last, setLast] = useState({});
   const [initiative, setInitiative] = useState(false);
@@ -26,76 +29,97 @@ export default function LabSocialPanel({ character, lab }) {
   const note = (line) => setLog((l) => [...l, line].slice(-60));
   const say = (role, content) => { const key = crypto.randomUUID?.() || String(Math.random()); setMessages((m) => [...m, { key, role, content }]); return key; };
 
-  const toggle = (active) => {
+  const toggle = (on) => {
     const api = lab.current?.social;
     if (!api) return;
-    setConversation(api.person, api.env, active); setTalking(active);
-    if (!active) { proposal.current = null; cooldown.current = Date.now() + 60000; say("system", "Conversa encerrada."); }
+    setConversation(api.person, api.env, on); setTalking(on);
+    if (!on) { active.current?.abort("cancelled"); proposal.current = null; cooldown.current = Date.now() + 60000; say("system", "Conversa encerrada."); }
   };
 
-  const speak = async (directive, history) => {
+  const speak = async (directive, talk, controller) => {
     const narrative = buildNarrativeContext(world.current, id, character.name);
     const key = say("npc", "…");
     const set = (content) => setMessages((m) => m.map((x) => (x.key === key ? { ...x, content } : x)));
+    const drop = () => setMessages((m) => m.filter((x) => x.key !== key));
+    let partial = "";
     try {
-      const reply = parseEmotionReply(await invokeLLMStream(buildChatPrompt({ character, place: "Laboratório", narrativePrompt: narrative.prompt, history, directive }), (_, full) => set(parseEmotionReply(full).text))).text.trim();
-      set(reply);
+      const raw = await withDeadline((signal, touch) => invokeLLMStream(
+        buildChatPrompt({ character, place: "Laboratório", narrativePrompt: narrative.prompt, history: talk, directive }),
+        (_, full) => { if (signal.aborted) return; touch(); partial = parseEmotionReply(full).text; set(partial); },
+        { signal, options: { num_predict: 220 } },
+      ), { controller, idleMs: 120000, totalMs: 300000 });
+      const reply = parseEmotionReply(raw).text.trim();
+      if (reply) set(reply);
+      else { drop(); say("system", "O modelo não devolveu nenhuma fala. Envie outra mensagem."); }
       return { reply, narrative };
     } catch (error) {
-      setMessages((m) => m.filter((x) => x.key !== key));
-      say("system", `Sem resposta do modelo: ${error.message}`);
+      if (!partial) drop();
+      say("system", error.reason === "cancelled" ? "Resposta cancelada. Uma ação já iniciada continua." : error.reason === "timeout" ? "O modelo demorou demais e a resposta foi interrompida." : `Sem resposta do modelo: ${error.message}`);
       return { reply: "", narrative };
     }
   };
   const history = (extra = []) => [...messages.filter((m) => m.role !== "system"), ...extra].slice(-12).map((m) => `${m.role === "user" ? "Jogador" : character.name}: ${m.content}`).join("\n");
 
-  const approach = async () => {
-    const api = lab.current?.social;
-    if (!api || busy) return;
-    setBusy(true); toggle(true); api.approach();
-    note("Iniciativa do NPC: vai até o jogador");
-    await speak("Você tomou a iniciativa de puxar conversa. Cumprimente ou retome um assunto lembrado. Nenhuma ação além de se aproximar.", history());
-    setBusy(false);
+  // Uma operação por vez; o envio é sempre liberado, mesmo com erro.
+  const exclusive = async (work) => {
+    if (active.current) return;
+    analysis.current?.flush(); analysis.current = null;
+    const controller = new AbortController();
+    active.current = controller; setSince(Date.now());
+    try { await work(controller); }
+    catch (error) { console.warn(error); say("system", `Algo falhou: ${error.message}. Você pode continuar conversando.`); }
+    finally { active.current = null; setSince(null); }
   };
 
-  const send = async (event) => {
+  const approach = () => exclusive(async (controller) => {
+    const api = lab.current?.social;
+    if (!api) return;
+    toggle(true); api.approach();
+    note("Iniciativa do NPC: vai até o jogador");
+    await speak("Você tomou a iniciativa de puxar conversa. Cumprimente ou retome um assunto lembrado. Nenhuma ação além de se aproximar.", history(), controller);
+  });
+
+  const send = (event) => {
     event.preventDefault();
     const text = input.trim(), api = lab.current?.social;
-    if (!text || busy || !api) return;
-    setInput(""); setBusy(true);
-    if (!talking) toggle(true);
-    say("user", text);
-    const { person, env } = api;
-    const msg = interpretMessage(text, { proposal: proposal.current });
-    const state = world.current.characters[id] || {};
-    const context = buildNarrativeContext(world.current, id, character.name);
-    const decision = msg.kind === "confirm" ? { outcome: "accept", action: msg.action, reason: "o jogador topou a proposta dele", factors: [] }
-      : decide(msg, { needs: person.needs, personality: person.personality, relation: context.relation, emotions: context.emotions, hour: env.hour(), busy: person.interaction?.action, command: person.command });
-    proposal.current = decision.alternative || null;
-    // A ação começa antes da fala, para a fala saber se ela é possível.
-    const execution = decision.action ? startAction(person, decision.action, env) : null;
-    const memories = relevantMemories(state, 5).map((m) => m.summary);
-    setLast({ msg, decision, execution, memories });
-    note(`Mensagem: “${text}”`);
-    note(`Interpretação: ${KIND_LABELS[msg.kind]}; ação pedida: ${actionLabel(msg.action)}`);
-    note(`Contexto: energia ${Math.round(person.needs.energy)}, afinidade ${Math.round(context.relation.affinity)}; ${decision.factors.map((f) => `${f.why} (${f.points > 0 ? "+" : ""}${f.points})`).join(", ") || "sem fatores"}`);
-    note(`Decisão: ${OUTCOME[decision.outcome]}, ${decision.reason}`);
-    if (execution) { note(`Execução: ${actionLabel(execution.type)} ${STATUS[execution.status]} ${execution.detail}`); if (execution.status === "impossible") say("system", execution.detail); }
-    const talk = history([{ role: "user", content: text }]);
-    const { reply, narrative } = await speak(directiveFor(msg, decision, execution), talk);
-    let analysis = {};
-    if (reply) {
-      try { analysis = validateRawProposalJson(await invokeLLM(semanticAnalysisPrompt(character.name, character.persona, narrative.prompt, text, reply, talk))); }
-      catch { note("Análise do modelo falhou: usando só as regras locais"); }
-    }
-    const effects = turnEffects({ text, reply, msg, decision, analysis, existingEvents: state.sharedEvents || [] });
-    // A personalidade do experimento também modula os efeitos.
-    world.current.characters[id] = { ...world.current.characters[id], personality: person.personality };
-    world.current = applyValidatedTurn(world.current, id, `lab:${Date.now()}`, effects).world;
-    person.emotions = world.current.characters[id].emotions;
-    note(`Resultado: ${effects.memories.length} memória(s), ${effects.events.length} compromisso(s), relação ${JSON.stringify(effects.relationChanges)}`);
-    if (msg.kind === "farewell") toggle(false);
-    setBusy(false);
+    if (!text || active.current || !api) return;
+    setInput("");
+    exclusive(async (controller) => {
+      if (!talking) toggle(true);
+      say("user", text);
+      const { person, env } = api;
+      const msg = interpretMessage(text, { proposal: proposal.current });
+      const state = world.current.characters[id] || {};
+      const context = buildNarrativeContext(world.current, id, character.name);
+      const decision = msg.kind === "confirm" ? { outcome: "accept", action: msg.action, reason: "o jogador topou a proposta dele", factors: [] }
+        : decide(msg, { needs: person.needs, personality: person.personality, relation: context.relation, emotions: context.emotions, hour: env.hour(), busy: person.interaction?.action, command: person.command, interest: interest.current });
+      proposal.current = decision.alternative || null;
+      // A ação começa antes da fala, para a fala saber se ela é possível.
+      const execution = decision.action ? startAction(person, decision.action, env) : null;
+      const memories = relevantMemories(state, 5).map((m) => m.summary);
+      setLast({ msg, decision, execution, memories });
+      note(`Mensagem: “${text}”`);
+      note(`Interpretação: ${KIND_LABELS[msg.kind]}; ação pedida: ${actionLabel(msg.action)}`);
+      note(`Contexto: energia ${Math.round(person.needs.energy)}, saciedade ${Math.round(person.needs.hunger)}, afinidade ${Math.round(context.relation.affinity)}; ${decision.factors.map((f) => `${f.why} (${f.points > 0 ? "+" : ""}${f.points})`).join(", ") || "sem fatores"}`);
+      note(`Decisão: ${OUTCOME[decision.outcome]}, ${decision.reason}`);
+      if (execution) { note(`Execução: ${actionLabel(execution.type)} ${STATUS[execution.status]} ${execution.detail}`); if (execution.status === "impossible") say("system", execution.detail); }
+      const talk = history([{ role: "user", content: text }]);
+      const { reply, narrative } = await speak(directiveFor(msg, decision, execution), talk, controller);
+      interest.current = expressedInterest(reply);
+      const turn = `lab:${crypto.randomUUID?.() || Math.random()}`;
+      const apply = (result) => {
+        const effects = turnEffects({ text, reply, msg, decision, analysis: result, existingEvents: world.current.characters[id]?.sharedEvents || [] });
+        // A personalidade do experimento também modula os efeitos.
+        world.current.characters[id] = { ...world.current.characters[id], personality: person.personality };
+        world.current = applyValidatedTurn(world.current, id, turn, effects).world;
+        person.emotions = world.current.characters[id].emotions;
+        note(`Resultado de “${text}”: ${effects.memories.length} memória(s), ${effects.events.length} compromisso(s)${result ? "" : " (só regras locais)"}`);
+      };
+      if (msg.kind === "farewell") toggle(false);
+      if (!reply) apply(null);
+      // Não bloqueia o chat: a próxima mensagem interrompe esta análise.
+      else analysis.current = backgroundAnalysis((signal) => invokeLLM(semanticAnalysisPrompt(character.name, character.persona, narrative.prompt, text, reply, talk), { signal, options: { num_predict: 700 } }).then(validateRawProposalJson), apply);
+    });
   };
 
   live.current = { talking, busy, initiative, approach };
@@ -112,7 +136,7 @@ export default function LabSocialPanel({ character, lab }) {
       if (now.initiative && !now.talking && !now.busy && Date.now() > cooldown.current && wantsToTalk(person, relationshipFor(world.current, id))) { cooldown.current = Date.now() + 90000; now.approach(); }
       refresh((n) => n + 1);
     }, 500);
-    return () => { clearInterval(timer); const api = lab.current?.social; if (api) api.person.playerConversationActive = false; };
+    return () => { clearInterval(timer); active.current?.abort("cancelled"); analysis.current?.flush(); const api = lab.current?.social; if (api) api.person.playerConversationActive = false; };
   }, []);
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [messages]);
 
@@ -133,6 +157,7 @@ export default function LabSocialPanel({ character, lab }) {
         {tab === "chat" ? <>
           {!messages.length && <p>Escreva para {character.name}. Arraste o cenário para se mover: o ponto no centro da câmera é a sua posição.</p>}
           {messages.map((m) => <p key={m.key} className={m.role === "user" ? "ml-8 rounded bg-teal-700/60 p-2 text-sm" : m.role === "npc" ? "mr-8 rounded bg-white/10 p-2 text-sm" : "text-teal-200/80"}>{m.content}</p>)}
+          {busy && <p role="status" className="text-teal-200/80">{character.name} está respondendo… {Math.floor((Date.now() - since) / 1000)} s</p>}
           <div ref={end} />
         </> : <>
           <dl>
@@ -152,7 +177,7 @@ export default function LabSocialPanel({ character, lab }) {
       </div>
       <form onSubmit={send} className="flex gap-2 p-2">
         <input aria-label="Mensagem" className="min-w-0 flex-1 rounded bg-[#123c3a] p-2 text-sm" placeholder="O que você diz?" value={input} onChange={(e) => setInput(e.target.value)} />
-        <button className={button} disabled={busy || !input.trim()}>{busy ? "Aguarde" : "Enviar"}</button>
+        {busy ? <button type="button" className={button} onClick={() => active.current?.abort("cancelled")}>Cancelar</button> : <button className={button} disabled={!input.trim()}>Enviar</button>}
       </form>
     </section>
   );

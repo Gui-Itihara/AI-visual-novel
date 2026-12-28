@@ -26,13 +26,15 @@ const KEEP_ALIVE = "30m";
  * @param {(chunkText: string, fullTextSoFar: string) => void} onChunk
  * @returns {Promise<string>} texto completo, já sem espaços nas pontas
  */
-export async function invokeLLMStream(prompt, onChunk) {
+export async function invokeLLMStream(prompt, onChunk, { signal, options } = {}) {
   let res;
   try {
     res = await fetch(`${OLLAMA_URL}/api/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
+        options,
         model: OLLAMA_MODEL,
         prompt,
         stream: true,
@@ -93,6 +95,6 @@ export function warmUpModel() {
 }
 
 /** Versão sem streaming (espera a resposta inteira antes de retornar). */
-export async function invokeLLM(prompt) {
-  return invokeLLMStream(prompt, undefined);
+export async function invokeLLM(prompt, settings) {
+  return invokeLLMStream(prompt, undefined, settings);
 }

@@ -18,7 +18,8 @@ const ACTIVITIES = [
 
 export function interpretMessage(text, { proposal = null } = {}) {
   const v = clean(text), question = String(text).includes("?");
-  const out = (kind, action = null, extra = {}) => ({ kind, action, question, ...extra });
+  const together = /\b(juntos|juntas|comigo)\b/.test(v);
+  const out = (kind, action = null, extra = {}) => ({ kind, action, question, together, ...extra });
   if (proposal && /^(sim|claro|pode ser|vamos|bora|ta bom|combinado|ok|beleza)\b/.test(v)) return out("confirm", proposal);
   if (/^(tchau|ate mais|ate logo|preciso ir|vou indo)\b/.test(v)) return out("farewell");
   const activity = ACTIVITIES.find(([, re]) => re.test(v))?.[0] || null;
@@ -40,7 +41,7 @@ export function interpretMessage(text, { proposal = null } = {}) {
 
 const PHYSICAL = ["walk", "relax", "exercise", "follow"], SOCIAL = ["walk", "relax", "follow", "watch_tv"];
 
-export function decide(msg, { needs = {}, personality = {}, relation = {}, emotions = {}, hour = 12, busy = null, command = null }) {
+export function decide(msg, { needs = {}, personality = {}, relation = {}, emotions = {}, hour = 12, busy = null, command = null, interest = null }) {
   const trait = (k) => ((personality[k] ?? 50) - 50) / 100, factors = [];
   const add = (points, why) => { if (Math.round(points)) factors.push({ points: Math.round(points), why }); };
   let { action, kind } = msg;
@@ -51,10 +52,11 @@ export function decide(msg, { needs = {}, personality = {}, relation = {}, emoti
   add((relation.affinity || 0) * .25 + (relation.trust || 0) * .15, "boa relação com o jogador");
   add(-(relation.resentment || 0) * .5 - (relation.tension || 0) * .25, "ressentimento com o jogador");
   add(-(emotions.anger?.intensity || 0) * .4, "está irritado");
-  if (plan || SOCIAL.includes(action)) add(trait("sociability") * 50, trait("sociability") > 0 ? "gosta de companhia" : "prefere ficar sozinho");
+  if (plan || msg.together || SOCIAL.includes(action)) add(trait("sociability") * 50, trait("sociability") > 0 ? "gosta de companhia" : "prefere ficar sozinho");
   if (plan) add(trait("organization") * 15, "gosta de coisas planejadas");
   else {
     const energy = needs.energy ?? 70, hunger = needs.hunger ?? 70;
+    if (interest === action) add(12, "já tinha ficado com vontade");
     if (action === "wait" || action === "stop") add(35, "pedido simples");
     if (PHYSICAL.includes(action) && energy < 30) add(-50, "está cansado");
     if (["rest", "sleep"].includes(action)) add(energy < 50 ? 30 : energy > 75 ? -30 : 0, energy < 50 ? "precisa descansar" : "não está cansado");
@@ -88,7 +90,9 @@ export function directiveFor(msg, decision, execution) {
 
 // Junta a análise do modelo aos critérios de validação do jogo.
 export function turnEffects({ text, reply = "", msg, decision, analysis = {}, existingEvents = [], now = Date.now() }) {
-  const raw = { ...analysis, events: [...(analysis.events || [])] };
+  // O modelo pode devolver null, texto ou campos com o tipo errado.
+  const raw = { ...(analysis && typeof analysis === "object" ? analysis : {}) };
+  for (const key of ["memories", "events", "emotions", "preferences", "eventTransitions", "futureIntentions"]) raw[key] = Array.isArray(raw[key]) ? raw[key].filter((item) => item && typeof item === "object") : [];
   if (msg.kind === "promise" && !raw.events.some((e) => e.type === "promise")) raw.events.push({ type: "promise", confidence: .9, description: `O jogador prometeu: ${text}` });
   const result = validateSemanticProposal(raw, text, reply, now, existingEvents);
   // Convites só viram compromisso quando o NPC aceita um plano futuro.
@@ -106,6 +110,13 @@ export function turnEffects({ text, reply = "", msg, decision, analysis = {}, ex
     else if (/\b(chatead|magoad|irritad)\w* (com voce|contigo)\b|\bnao gostei\b/.test(v)) { result.relationChanges = { tension: 1, trust: -.6 }; result.emotionChanges.push({ emotion: "sadness", intensity: 16, source: "queixa do jogador" }); }
   }
   return result;
+}
+
+// Vontade que o NPC manifestou na própria fala: pesa num convite, mas não inicia nada.
+export function expressedInterest(reply) {
+  const v = clean(reply);
+  if (/\b(nao (quero|estou com fome|tenho fome|vou)|sem fome)\b/.test(v)) return null;
+  return /\b(comer|comida|fome|lanche)\b/.test(v) ? "eat" : null;
 }
 
 export function wantsToTalk(person, relation = {}) {
