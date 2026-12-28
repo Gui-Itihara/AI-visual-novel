@@ -31,6 +31,7 @@ import { affordancesFor } from "@/lib/npcSimulation/affordances";
 import { mayRunAutonomy } from "@/lib/npcSimulation/playerIntent";
 import { loadSocialRelationships, loadSocialWorld, relationshipStage, saveSocialWorld, expireDueEvents, makeAutonomousInitiative } from "@/lib/npcSimulation/narrativeState";
 import Novel from "@/pages/Novel";
+import { updateNpcClips } from "@/lib/npcClips";
 
 const EYE = 1.55;
 const SPEED = 3.2; // m/s
@@ -1191,12 +1192,7 @@ export default function Mapa() {
         else if(p.faceHeading!=null)turnToward(p,p.faceHeading+(p.activity==="interacting"&&p.interaction?.animation==="look"?.6*Math.sin(performance.now()*.0008+p.pathSeed%7):0),dt,2.6);
         if(p.body)p.body.rotation.set(0,p.heading+((p.vrm||p.gltfModel)?0:Math.PI),0);
         const stride=Math.min(1,p.moveSpeed/1.2);
-        if(p.mixer){
-          const next=walking?(p.moveSpeed>2.1&&p.runAction)||p.walkAction:p.idleAction;
-          if(next&&next!==p.currentAction){next.reset().play();p.currentAction?.crossFadeTo(next,.25,false);p.currentAction=next;}
-          // A passada acompanha a velocidade para os pés não deslizarem.
-          if(walking&&next&&next!==p.idleAction)next.timeScale=THREE.MathUtils.clamp(p.moveSpeed/(next===p.runAction?2.8:1.2),.6,1.7);
-        }
+        updateNpcClips(p,walking);
         p.locomotion?.update(p.moveSpeed,dt,p.moveSpeed>2.1);
         if((p.vrm||p.gltfModel)&&!p.mixer&&!p.locomotion){p.walkCycle+=dt*(1.6+stride*5.4);for(const[name,entry]of Object.entries(p.boneRest||{})){const bone=entry.bone||p.vrm?.humanoid.getNormalizedBoneNode(name),base=entry.rotation||entry;if(bone){const phase=name.toLowerCase().includes("arm")?Math.PI:0,amount=.025+stride*.24;bone.rotation.x=base.x+Math.sin(p.walkCycle+phase)*amount;}}}
         else if(p.body?.userData.walkParts){

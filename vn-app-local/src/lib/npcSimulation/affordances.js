@@ -22,6 +22,10 @@ export const AFFORDANCES = {
   street: [act("stroll", { fun: 8, comfort: 3 }, 24, "idle", "curious")],
 };
 export const ACTIVITY_LABELS = { eat: "comendo", social: "conversando", read: "lendo", exercise: "treinando", shower: "tomando banho", browse: "olhando as vitrines", snack: "lanchando", relax: "descansando no parque", sleep: "dormindo", cook: "cozinhando", rest: "descansando", watch_tv: "assistindo TV", computer: "usando o computador", stroll: "passeando", wander: "passeando sem pressa", explore: "explorando", window_shop: "olhando uma vitrine", observe: "observando a fonte", sit: "sentado", return_home: "voltando para casa" };
-export const affordancesFor = (destination) => AFFORDANCES[destination.kind === "place" ? destination.buildingKind : destination.kind] || AFFORDANCES.street;
+export const affordancesFor = (destination) => {
+  const all = AFFORDANCES[destination.kind === "place" ? destination.buildingKind : destination.kind] || AFFORDANCES.street;
+  // Um objeto específico (ex.: cama) pode oferecer só parte das ações do tipo.
+  return destination.actions ? all.filter((a) => destination.actions.includes(a.id)) : all;
+};
 // Cada ponto de uso é reservado individualmente; casas não precisam de reserva.
 export const reservationKey = (d) => (d.kind === "home" ? null : d.slotId || d.buildingId || `${d.kind}:${d.x},${d.z}`);
