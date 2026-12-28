@@ -33,6 +33,7 @@ export default function Editor() {
     avatar_face: null,
     voice: "river",
     voice_enabled: false,
+    adult: false,
     vrm_id: "",
     vrm_name: "",
     map_vrm_id: "",
@@ -89,6 +90,7 @@ export default function Editor() {
       avatar_face: form.avatar_face,
       voice: form.voice,
       voice_enabled: form.voice_enabled,
+      adult: form.adult === true,
       vrm_id: form.vrm_id,
       vrm_name: form.vrm_name,
       map_vrm_id: form.map_vrm_id,
@@ -134,6 +136,10 @@ export default function Editor() {
               rows={4}
               className="border-white/10 bg-white/5 text-white placeholder:text-white/30"
             />
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>Personagem adulto (18+): permite romance entre moradores</span>
+              <Switch checked={form.adult === true} onCheckedChange={(adult) => set({ adult })} />
+            </label>
             <Input
               value={form.greeting}
               onChange={(e) => set({ greeting: e.target.value })}

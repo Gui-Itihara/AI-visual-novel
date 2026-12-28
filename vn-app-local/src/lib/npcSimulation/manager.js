@@ -3,7 +3,7 @@ import { createPersonality, normalizePersonality } from "./personality.js";
 import { migrateCharacterState } from "./persistence.js";
 import { scoreActions } from "./utility.js";
 import { beginInteraction } from "./interactions.js";
-import { remember } from "./memory.js";
+import { noteActivity } from "./memory.js";
 export function createNpcState(character, saved) {
   let seed = 2166136261; for (const c of String(character.id)) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619);
   return migrateCharacterState(saved, character.id, () => ({ needs: createNeeds(seed >>> 0), personality: createPersonality(character.id), memories: [], visits: {}, lastSimulated: Date.now() }));
@@ -13,12 +13,19 @@ export function attachNpcSimulation(person, state) {
 }
 export function updateNpcNeeds(person, gameHours) { person.needs = evolveNeeds(person.needs, gameHours); person.simulation.needs = person.needs; }
 export function decideNpcActivity(person, destinations, people, hour, pathfinder) {
-  const options = scoreActions(person, destinations, people.filter((p) => p !== person), hour).filter((entry) => pathfinder(person.pos, entry.destination).length);
-  if (!options.length) return null;
-  const top = options.slice(0, Math.min(3, options.length));
-  const choice = top[Math.floor(person.random() * top.length)];
-  beginInteraction(person, choice, pathfinder(person.pos, choice.destination));
-  person.lastAction = choice.action.id; person.decision = { chosen: choice.action.id, score: choice.score, reason: `necessidades + personalidade; destino ${choice.destination.buildingId || choice.destination.kind}`, options: options.slice(0, 5).map(({ action, destination, score }) => ({ action: action.id, destination: destination.buildingId || destination.kind, score })) };
-  person.simulation = remember(person.simulation, { type: "activity", action: choice.action.id, place: choice.destination.buildingId || choice.destination.kind });
+  const scored = scoreActions(person, destinations, people.filter((p) => p !== person), hour);
+  // Calcular rotas é caro: testa só em ordem de pontuação até achar três viáveis.
+  const top = [], routes = new Map();
+  for (const entry of scored) {
+    if (!routes.has(entry.destination)) routes.set(entry.destination, pathfinder(person.pos, entry.destination));
+    if (routes.get(entry.destination).length) top.push(entry);
+    if (top.length === 3) break;
+  }
+  if (!top.length) return null;
+  const viable = top.filter((entry) => entry.score >= top[0].score - .35);
+  const choice = viable[Math.floor(person.random() * viable.length)];
+  beginInteraction(person, choice, routes.get(choice.destination));
+  person.lastAction = choice.action.id; person.decision = { chosen: choice.action.id, score: choice.score, reason: `necessidades + personalidade; destino ${choice.destination.buildingId || choice.destination.kind}`, options: top.map(({ action, destination, score }) => ({ action: action.id, destination: destination.buildingId || destination.kind, score })) };
+  person.simulation = noteActivity(person.simulation || {}, choice.action.id);
   return choice;
 }

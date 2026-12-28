@@ -1,4 +1,6 @@
 import { relationshipKey } from "./relationships.js";
+import { ACTIVITY_LABELS } from "./affordances.js";
+import { appendMemory } from "./memory.js";
 
 export const SOCIAL_WORLD_KEY = "vn_social_simulation_v1";
 export const LEGACY_RELATIONSHIPS_KEY = "vn_map_relationships";
@@ -65,13 +67,21 @@ export function decayEmotions(emotions = {}, elapsedMs = 0, now = Date.now()) {
 }
 
 export function relevantMemories(characterState = {}, limit = 6, now = Date.now()) {
-  const memories = (characterState.memories || []).map((memory) => {
+  const memories = (characterState.memories || []).filter((memory) => memory.summary).map((memory) => {
     const importance = clamp(memory.importance ?? 50);
     const ageDays = Math.max(0, now - (memory.at || now)) / 86_400_000;
     const halfLifeDays = importance >= 82 ? 365 : importance >= 65 ? 90 : 24;
     return { ...memory, relevance: clamp((memory.relevance ?? importance) * Math.pow(.5, ageDays / halfLifeDays)) };
   }).filter((memory) => memory.relevance >= 8 || memory.importance >= 82);
   return memories.sort((a, b) => (b.importance + b.relevance * .35) - (a.importance + a.relevance * .35) || (b.at || 0) - (a.at || 0)).slice(0, limit);
+}
+
+function neighbourLines(world, npcId) {
+  return Object.entries(world.characters || {}).filter(([id, other]) => id !== npcId && other.name && world.relationships?.[relationshipKey(npcId, id)])
+    .map(([id, other]) => ({ name: other.name, relation: world.relationships[relationshipKey(npcId, id)] }))
+    .filter((item) => item.relation.familiarity > 0)
+    .sort((a, b) => b.relation.familiarity - a.relation.familiarity).slice(0, 5)
+    .map((item) => `- ${item.name}: ${relationshipStage(item.relation)}${item.relation.tension >= 20 ? " (há tensão recente)" : ""}`).join("\n") || "- Ainda não conhece bem ninguém.";
 }
 
 export function buildNarrativeContext(world, npcId, npcName, now = Date.now()) {
@@ -81,7 +91,11 @@ export function buildNarrativeContext(world, npcId, npcName, now = Date.now()) {
   const currentEmotions = Object.entries(emotions).filter(([, value]) => value.intensity >= 12).sort((a, b) => b[1].intensity - a[1].intensity).slice(0, 3).map(([name, value]) => `${name} (${Math.round(value.intensity)}/100)`).join(", ") || "equilibrado";
   const memories = relevantMemories(state, 5, now).map((memory) => `- ${memory.summary} [${memory.type}; relevância ${Math.round(memory.relevance)}]`).join("\n") || "- Nenhuma lembrança marcante ainda.";
   const events = (state.sharedEvents || []).filter((event) => ["pending", "scheduled", "in_progress"].includes(event.status)).slice(0, 5).map((event) => `- ${event.type}: ${event.description} (${event.status}${event.dueAt ? `; previsto ${event.dueAt}` : ""})`).join("\n") || "- Nenhum compromisso pendente.";
-  return { state, relation, emotions, stage: relationshipStage(relation), currentEmotions, memories, events, prompt: `Estado atual de ${npcName}:\n- Relação com o jogador: ${relationshipStage(relation)}. Afinidade ${Math.round(relation.affinity || 0)}, familiaridade ${Math.round(relation.familiarity || 0)}, confiança ${Math.round(relation.trust || 0)}, respeito ${Math.round(relation.respect || 0)}, interesse romântico ${Math.round(relation.romanticInterest || 0)}, ressentimento ${Math.round(relation.resentment || 0)}.\n- Emoções temporárias: ${currentEmotions}. Elas não mudam a personalidade.\n- Memórias relevantes compartilhadas:\n${memories}\n- Compromissos e acontecimentos pendentes:\n${events}\nUse este contexto apenas se for natural para a conversa. Não invente que algo aconteceu, não repita memórias sem motivo e preserve a personalidade original: ${state.personality ? JSON.stringify(state.personality) : "use a personalidade descrita no perfil"}.` };
+  const doing = state.interaction?.action ? `\nAntes desta conversa estava ${ACTIVITY_LABELS[state.interaction.action] || "ocupado"}.` : "";
+  const social = `\nRelações com outros moradores:\n${neighbourLines(world, npcId)}${doing}`;
+  const context = { state, relation, emotions, stage: relationshipStage(relation), currentEmotions, memories, events, prompt: `Estado atual de ${npcName}:\n- Relação com o jogador: ${relationshipStage(relation)}. Afinidade ${Math.round(relation.affinity || 0)}, familiaridade ${Math.round(relation.familiarity || 0)}, confiança ${Math.round(relation.trust || 0)}, respeito ${Math.round(relation.respect || 0)}, interesse romântico ${Math.round(relation.romanticInterest || 0)}, ressentimento ${Math.round(relation.resentment || 0)}.\n- Emoções temporárias: ${currentEmotions}. Elas não mudam a personalidade.\n- Memórias relevantes compartilhadas:\n${memories}\n- Compromissos e acontecimentos pendentes:\n${events}\nUse este contexto apenas se for natural para a conversa. Não invente que algo aconteceu, não repita memórias sem motivo e preserve a personalidade original: ${state.personality ? JSON.stringify(state.personality) : "use a personalidade descrita no perfil"}.` };
+  context.prompt += social;
+  return context;
 }
 
 const PROMISE_RE = /\b(prometo|promet[oia]|vou te ajudar|vou estar l[aá]|vou encontrar|irei encontrar|pode deixar que eu|conto com isso|amanh[aã].{0,30}vou)\b/i;
@@ -124,8 +138,9 @@ export function validateSemanticProposal(raw, userText, npcReply, now = Date.now
     const promise = (proposal.events || []).find((event) => event?.type === "promise" && clamp(event.confidence, 0, 1) >= .72);
     if (promise) {
       const dueAt = promise.dueAt && Number.isFinite(Date.parse(promise.dueAt)) ? new Date(promise.dueAt).toISOString() : null;
+      const softDueAt = !dueAt && /\bamanh[aã]/i.test(user) ? new Date(now + 36 * 3_600_000).toISOString() : null;
       const description = boundedText(promise.description) || "O jogador prometeu cumprir algo ao personagem.";
-      const event = { id: `event-${now}-promise`, type: "promise", description, participants: ["player"], createdAt: now, dueAt, conditions: boundedText(promise.condition, 180), status: dueAt ? "scheduled" : "pending", consequences: { fulfilled: "trust_and_gratitude", broken: "trust_and_resentment" }, processedTransitionIds: [] };
+      const event = { id: `event-${now}-promise`, type: "promise", description, participants: ["player"], createdAt: now, dueAt, softDueAt, conditions: boundedText(promise.condition, 180), status: dueAt ? "scheduled" : "pending", consequences: { fulfilled: "trust_and_gratitude", broken: "trust_and_resentment" }, processedTransitionIds: [] };
       result.events.push(event);
       result.memories.push({ id: `memory-${now}-promise`, type: "promise", summary: description, at: now, participants: ["player"], importance: 88, relevance: 100, certainty: .96, eventId: event.id });
     }
@@ -139,7 +154,7 @@ export function validateSemanticProposal(raw, userText, npcReply, now = Date.now
   if (CONFLICT_RE.test(user)) {
     result.relationChanges.tension = 1.5; result.relationChanges.resentment = 1.2; result.relationChanges.affinity = -0.8; result.relationChanges.respect = -0.4;
     result.emotionChanges.push({ emotion: "sadness", intensity: 24, source: "conflict" }, { emotion: "anger", intensity: 20, source: "conflict" });
-    if (!result.memories.some((memory) => memory.type === "conflict")) result.memories.push({ id: `memory-${now}-conflict`, type: "conflict", summary: "A conversa teve uma fala ofensiva e deixou um conflito pendente.", at: now, participants: ["player"], importance: 74, relevance: 82, certainty: .95 });
+    if (!result.memories.some((memory) => memory.type === "conflict")) result.memories.push({ id: `memory-${now}-conflict`, type: "conflict", summary: "O jogador me ofendeu numa conversa e o conflito ficou pendente.", shareable: true, at: now, participants: ["player"], importance: 74, relevance: 82, certainty: .95 });
     result.events.push({ id: `event-${now}-conflict`, type: "unresolved_conflict", description: "A discussão ainda precisa de uma conversa para ser resolvida.", participants: ["player"], createdAt: now, dueAt: null, conditions: "Uma reconciliação ou pedido de desculpas pode resolver o conflito.", status: "pending", consequences: { reconciled: "reduce_tension" }, processedTransitionIds: [] });
   } else if (APOLOGY_RE.test(user)) {
     result.relationChanges.tension = -1.2; result.relationChanges.resentment = -1; result.relationChanges.trust = .5;
@@ -236,13 +251,15 @@ export function transitionSharedEvent(worldInput, npcId, eventId, transitionId, 
   else if (status === "scheduled" && sourceEvent && ["invitation", "meeting", "social_event"].includes(sourceEvent.type)) { relation.affinity = clamp(relation.affinity + .4); relation.familiarity = clamp(relation.familiarity + .3); }
   else if (status === "expired") { relation.trust = clamp(relation.trust - 2); relation.resentment = clamp(relation.resentment + 1.5); relation.tension = clamp(relation.tension + 1); }
   const emotions = status === "completed" ? addEmotion(character.emotions || {}, { emotion: "gratitude", intensity: 15, source: "promise_fulfilled" }, now) : status === "expired" ? addEmotion(character.emotions || {}, { emotion: "sadness", intensity: 16, source: "promise_broken" }, now) : character.emotions || {};
-  return { world: { ...world, characters: { ...world.characters, [npcId]: { ...character, sharedEvents: events, emotions, emotionsUpdatedAt: now } }, relationships: { ...world.relationships, [relationId]: relation } }, applied: true };
+  let updated = { ...character, sharedEvents: events, emotions, emotionsUpdatedAt: now };
+  if (status === "expired" && sourceEvent?.type === "promise") updated = appendMemory(updated, { id: `broken:${eventId}`, type: "conflict", summary: `O jogador não cumpriu uma promessa: ${sourceEvent.description}`, at: now, participants: ["player", npcId], importance: 82, relevance: 90, shareable: true });
+  return { world: { ...world, characters: { ...world.characters, [npcId]: updated }, relationships: { ...world.relationships, [relationId]: relation } }, applied: true };
 }
 
 export function expireDueEvents(worldInput, now = Date.now()) {
   let world = normalizeWorldState(worldInput), count = 0;
   for (const [npcId, state] of Object.entries(world.characters)) for (const event of state.sharedEvents || []) {
-    if (["pending", "scheduled"].includes(event.status) && event.dueAt && Date.parse(event.dueAt) <= now) {
+    if (["pending", "scheduled"].includes(event.status) && Date.parse(event.dueAt || event.softDueAt) <= now) {
       const result = transitionSharedEvent(world, npcId, event.id, `expired:${event.id}`, "expired", now);
       if (result.applied) { world = result.world; count++; }
     }

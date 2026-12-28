@@ -14,13 +14,17 @@ import { createAvatarModel } from "@/lib/avatarModel3d";
 import { createAvatarLocomotion } from "@/lib/avatarLocomotion";
 import { applyCustomization, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization } from "@/lib/avatarCustomization";
 import { createCachedAvatarInstance } from "@/lib/avatarModelCache";
+import { availableForSocial, completeActivity, endSocial, startSocial, urgentNeed } from "@/lib/npcSimulation/brain";
+import { catchUpWorld, pickPartner, recentHappenings, resolveEncounter } from "@/lib/npcSimulation/social";
+import { mergeSimulationSnapshot } from "@/lib/npcSimulation/persistence";
+import { appendMemory } from "@/lib/npcSimulation/memory";
+import { ACTIVITY_LABELS, reservationKey } from "@/lib/npcSimulation/affordances";
 import { attachNpcSimulation, createNpcState, decideNpcActivity, updateNpcNeeds } from "@/lib/npcSimulation/manager";
-import { loadSimulation, saveSimulation } from "@/lib/npcSimulation/persistence";
-import { getRelationship, relationshipKey, updateRelationship } from "@/lib/npcSimulation/relationships";
-import { socialUtility } from "@/lib/npcSimulation/utility";
+import { loadSimulation } from "@/lib/npcSimulation/persistence";
+import { getRelationship, relationshipKey } from "@/lib/npcSimulation/relationships";
 import { affordancesFor } from "@/lib/npcSimulation/affordances";
 import { mayRunAutonomy } from "@/lib/npcSimulation/playerIntent";
-import { loadSocialRelationships, saveSocialRelationships, saveSocialWorld, decayEmotions, expireDueEvents, makeAutonomousInitiative } from "@/lib/npcSimulation/narrativeState";
+import { loadSocialRelationships, loadSocialWorld, relationshipStage, saveSocialWorld, expireDueEvents, makeAutonomousInitiative } from "@/lib/npcSimulation/narrativeState";
 import Novel from "@/pages/Novel";
 
 const EYE = 1.55;
@@ -172,6 +176,8 @@ function disposeSceneResources(root) {
   geometries.forEach((geometry) => geometry.dispose());
 }
 
+const faceToward=(p,x,z)=>{if(!p.body)return;const dx=x-p.pos.x,dz=z-p.pos.z;if(Math.hypot(dx,dz)<.05)return;p.body.rotation.set(0,Math.atan2(-dx,-dz)+((p.vrm||p.gltfModel)?Math.PI:0),0);};
+
 export default function Mapa() {
   const mountRef = useRef(null);
   const miniRef = useRef(null);
@@ -208,7 +214,6 @@ export default function Mapa() {
   const [conversationPlace, setConversationPlace] = useState("");
   const visualConversationRef = useRef(false);
 
-  useEffect(() => { saveSocialRelationships(relationships); }, [relationships]);
   useEffect(() => { relationshipsRef.current = relationships; }, [relationships]);
   useEffect(() => { topViewRef.current = topView; }, [topView]);
   useEffect(() => { thirdPersonRef.current = thirdPerson; }, [thirdPerson]);
@@ -546,7 +551,7 @@ export default function Mapa() {
     // Initialize the player before starting asynchronous house builders. Their
     // completion callbacks may run as soon as this effect yields.
     const player = loadSaved();
-    Promise.all(RESIDENTIAL_HOUSES.map((definition)=>createResidentialHouse(definition,scene,()=>!disposed))).then((assemblies)=>{
+    const housesReady=Promise.all(RESIDENTIAL_HOUSES.map((definition)=>createResidentialHouse(definition,scene,()=>!disposed))).then((assemblies)=>{
       assemblies=assemblies.filter(Boolean);
       if(disposed){assemblies.forEach((house)=>{scene.remove(house.group);disposeSceneResources(house.group);});return;}
       residentialAssemblies.push(...assemblies);
@@ -725,18 +730,30 @@ export default function Mapa() {
     for (const building of BUILDINGS) {
       const side=building.doorSide, along=Math.floor((side==="west"||side==="east"?building.d:building.w)/2);
       const col=building.x+(side==="west"?-.8:side==="east"?building.w+.8:along), row=building.z+(side==="north"?-.8:side==="south"?building.d+.8:along);
-      destinations.push({x:(col+.5)*CELL,z:(row+.5)*CELL,kind:"place",buildingId:building.id,buildingKind:building.kind});
+      const base={x:(col+.5)*CELL,z:(row+.5)*CELL,kind:"place",buildingId:building.id,buildingKind:building.kind,name:building.name};
+      // Vários pontos de uso ao longo da fachada permitem encontros no mesmo lugar.
+      for(const [slot,offset] of [0,-2,2].entries()){
+        const point=side==="west"||side==="east"?{x:base.x,z:base.z+offset}:{x:base.x+offset,z:base.z};
+        if(slot===0||npcPointClear(point.x,point.z))destinations.push({...base,...point,slotId:`${building.id}#${slot}`});
+      }
     }
-    for(const [index,point] of [[145,49],[145,61],[139,55],[151,55]].entries())destinations.push({x:point[0],z:point[1],kind:"park",buildingId:`park-bench-${index}`});
+    for(const [index,point] of [[145,49],[145,61],[139,55],[151,55]].entries())destinations.push({x:point[0],z:point[1],kind:"park",buildingId:`park-bench-${index}`,name:"parque"});
+    let socialCache=loadSocialWorld();
+    // Toda escrita parte do que está salvo, para não desfazer o que a conversa gravou.
+    const commitSocial=(change)=>{socialCache=change(loadSocialWorld());saveSocialWorld(socialCache);relationshipsRef.current=socialCache.relationships;setRelationships(socialCache.relationships);return socialCache;};
+    const persistPeople=()=>commitSocial((world)=>mergeSimulationSnapshot(world,people));
+    const rememberFor=(p,summary,importance=55)=>commitSocial((world)=>({...world,characters:{...world.characters,[p.character.id]:appendMemory(world.characters[p.character.id]||{},{id:`world:${p.character.id}:${Date.now()}`,source:"world",type:"shared_experience",summary,at:Date.now(),participants:["player",p.character.id],importance,relevance:importance,shareable:true})}}));
+    const destinationByKey=(key)=>destinations.find((d)=>reservationKey(d)===key||d.buildingId===key);
+    const placeName=(key)=>destinationByKey(key)?.name||"";
     people.forEach((person,index)=>{
       let seed=2166136261;for(const ch of String(person.character.id))seed=Math.imul(seed^ch.charCodeAt(0),16777619);
       person.random=npcRandom(seed>>>0);person.speed=.72+person.random()*.35;
       attachNpcSimulation(person,createNpcState(person.character,{...loadSimulation(),...(savedRoutines[person.character.id]?.simulation?{[person.character.id]:savedRoutines[person.character.id].simulation}:{})}));
       person.pauseChance=.16+person.random()*.24;person.distanceBias=.2+person.random()*.8;
-      person.homeId=residentialAssemblies.length?residentialAssemblies[index%residentialAssemblies.length].id:null;
       person.regionBias=Math.floor(person.random()*4);person.placeBias=.2+person.random()*.8;
       person.visits={};person.activity="idle";person.path=[];person.wait=person.random()*2.5;
       const saved=savedRoutines[person.character.id];
+      person.relationWith=(otherId)=>relationshipsRef.current[relationshipKey(person.character.id,otherId)];
       if(saved?.position&&Number.isFinite(saved.position.x)&&Number.isFinite(saved.position.z)&&npcPointClear(saved.position.x,saved.position.z))person.pos={...saved.position};
       if(saved?.simulation?.interaction&&saved?.target&&Number.isFinite(saved.target.x)&&Number.isFinite(saved.target.z)){
         person.interaction=saved.simulation.interaction;person.target=saved.target;person.visits=saved.visits||{};person.activity=saved.activity||"interacting";person.path=person.activity==="walk"?findNpcPath(person.pos,saved.target,npcBlockedCells):[];person.wait=0;
@@ -745,29 +762,52 @@ export default function Mapa() {
         person.activity=person.path.length?(saved.activity==="pause"?"pause":"walk"):"idle";person.wait=person.path.length?(saved.activity==="pause"?Math.max(.5,saved.wait||1):0):1+person.random()*2;
       } else if(person.simulation.interaction&&person.simulation.target){person.interaction=person.simulation.interaction;person.target=person.simulation.target;person.activity=person.simulation.activity||"interacting";person.path=person.activity==="walk"?findNpcPath(person.pos,person.target,npcBlockedCells):[];person.wait=0;}
       else { person.target={...person.pos};person.wait=1+person.random()*5; }
+      if(person.activity==="social"){person.activity="idle";person.interaction=null;person.wait=1;}
       if(person.interaction?.objectId)objectReservations.set(person.interaction.objectId,person.character.id);
       person.command=saved?.simulation?.command||person.simulation.command||null;
     });
+    {const caught=catchUpWorld(loadSocialWorld(),people);if(caught.encounters){for(const p of people)p.simulation.needs=p.needs;commitSocial(()=>caught.world);}}
+    persistPeople();
     const snapshotNpcRoutines=()=>Object.fromEntries(people.map((p)=>[p.character.id,{position:p.pos,target:p.target,activity:p.activity,wait:p.wait,visits:p.visits,simulation:{...p.simulation,position:p.pos,target:p.target,needs:p.needs,personality:p.personality,visits:p.visits,lastAction:p.lastAction,decision:p.decision,interaction:p.interaction||null,command:p.command||null,activity:p.activity}}]));
     const saveNpcRoutines=()=>{try{sessionStorage.setItem(NPC_ROUTINE_KEY,JSON.stringify(snapshotNpcRoutines()));}catch{ /* armazenamento indisponível */ }};
     window.__vnMapNpcRoutineSnapshot=snapshotNpcRoutines;
-    const releaseInteraction=(p)=>{const reserved=p.interaction?.objectId;if(reserved&&objectReservations.get(reserved)===p.character.id)objectReservations.delete(reserved);p.interaction=null;};
+    const freeSeat=(p,key)=>{if(key&&objectReservations.get(key)===p.character.id)objectReservations.delete(key);};
+    const releaseInteraction=(p)=>{if(p.activity==="social"){const q=people.find((o)=>o.character.id===p.socialPartner);if(q&&q.activity==="social")endSocial(q);freeSeat(p,p.interaction?.held);p.resume=null;p.socialPartner=null;p.activity="idle";}const reserved=p.interaction?.objectId;if(reserved&&objectReservations.get(reserved)===p.character.id)objectReservations.delete(reserved);p.interaction=null;};
     const startRoute=(p,target,command)=>{const path=findNpcPath(p.pos,target,npcBlockedCells);if(!path.length)return false;releaseInteraction(p);p.command=command;p.target={x:target.x,z:target.z};p.path=path;p.activity="walk";p.wait=0;p.pathPause=0;p.stuck=0;p.followRepathAt=0;return true;};
-    window.__vnMapNpcConversation=(npcId,active)=>{const p=people.find((entry)=>entry.character.id===npcId);if(!p)return false;p.playerConversationActive=Boolean(active);if(active&&!p.command){releaseInteraction(p);p.path=[];p.target={...p.pos};p.activity="idle";}return true;};
+    const planMeetup=(p,q)=>{
+      const wanted=["cafe","park","restaurant","bookshop"].sort(()=>p.random()-.5);
+      for(const kind of wanted){
+        const spots=destinations.filter((d)=>(kind==="park"?d.kind==="park":d.buildingKind===kind)&&!objectReservations.has(reservationKey(d))).sort((a,b)=>Math.hypot(a.x-p.pos.x,a.z-p.pos.z)-Math.hypot(b.x-p.pos.x,b.z-p.pos.z));
+        const first=spots[0],second=spots.find((d)=>d!==first&&(kind==="park"||d.buildingId===first?.buildingId));
+        if(!first||!second)continue;
+        const routes=[[p,q,first],[q,p,second]].map(([self,other,d])=>({self,other,d,path:findNpcPath(self.pos,d,npcBlockedCells)}));
+        if(routes.some((r)=>!r.path.length))continue;
+        for(const {self,other,d,path} of routes){releaseInteraction(self);const objectId=reservationKey(d);objectReservations.set(objectId,self.character.id);self.command={type:"meetup",partner:other.character.id};self.interaction={action:"social",effects:{social:28,fun:14},duration:60,remaining:60,objectId,place:d.buildingId,animation:"sit"};self.target={x:d.x,z:d.z};self.path=path;self.activity="walk";self.wait=0;self.stuck=0;}
+        return true;
+      }
+      return false;
+    };
+    // As casas carregam depois: só então os moradores ganham endereço.
+    housesReady.then(()=>{
+      if(disposed)return;
+      for(const house of residentialAssemblies){const spawn=house.getExteriorSafeSpawn();destinations.push({x:spawn.x,z:spawn.z,kind:"home",buildingId:house.id,name:"casa"});}
+      if(residentialAssemblies.length)people.forEach((p,index)=>{p.homeId=residentialAssemblies[index%residentialAssemblies.length].id;});
+    });
+    window.__vnMapNpcConversation=(npcId,active)=>{const p=people.find((entry)=>entry.character.id===npcId);if(!p)return false;p.playerConversationActive=Boolean(active);if(active&&p.command?.type==="meetup")p.command=null;if(active&&!p.command){releaseInteraction(p);p.path=[];p.target={...p.pos};p.activity="idle";}return true;};
     window.__vnMapNpcCommand=(npcId,intent)=>{
       const p=people.find((entry)=>entry.character.id===npcId);if(!p||!intent)return {ok:false,message:"Não encontrei esse personagem no mapa."};
-      const stop=()=>{releaseInteraction(p);p.command=null;p.path=[];p.activity="idle";p.target={...p.pos};p.wait=1;return {ok:true};};
+      const stop=()=>{if(p.command?.type==="follow"&&Date.now()-(p.command.since||Date.now())>30_000)rememberFor(p,"O jogador e eu passeamos juntos pelo bairro.",65);releaseInteraction(p);p.command=null;p.path=[];p.activity="idle";p.target={...p.pos};p.wait=1;return {ok:true};};
       if(intent.type==="stop_follow"){if(p.command?.type==="follow")return stop();return {ok:true,message:"Tudo bem, não vou acompanhar você."};}
       if(intent.type==="resume_routine"){stop();return {ok:true};}
-      if(intent.type==="follow"){const distance=Math.hypot(p.pos.x-player.x,p.pos.z-player.z),angle=player.yaw,target={x:player.x+Math.sin(angle)*2.1,z:player.z+Math.cos(angle)*2.1};if(distance<2.7){p.command={type:"follow"};releaseInteraction(p);p.path=[];p.activity="idle";return {ok:true};}return startRoute(p,target,{type:"follow"})?{ok:true}:{ok:false,message:"Não encontrei um caminho seguro para acompanhar você."};}
+      if(intent.type==="follow"){const distance=Math.hypot(p.pos.x-player.x,p.pos.z-player.z),angle=player.yaw,target={x:player.x+Math.sin(angle)*2.1,z:player.z+Math.cos(angle)*2.1};if(distance<2.7){p.command={type:"follow",since:Date.now()};releaseInteraction(p);p.path=[];p.activity="idle";return {ok:true};}return startRoute(p,target,{type:"follow",since:Date.now()})?{ok:true}:{ok:false,message:"Não encontrei um caminho seguro para acompanhar você."};}
       if(intent.type==="wait"){releaseInteraction(p);p.command={type:"wait",at:{...p.pos},createdAt:Date.now()};p.path=[];p.target={...p.pos};p.activity="idle";return {ok:true};}
       if(intent.type==="go_to"){
-        const choices=destinations.filter((d)=>d.kind==="place"&&d.buildingKind===intent.destination&&!objectReservations.has(d.buildingId)).map((d)=>({destination:d,path:findNpcPath(p.pos,d,npcBlockedCells)})).filter((item)=>item.path.length).sort((a,b)=>a.path.length-b.path.length),chosen=choices[0];
-        if(!chosen)return {ok:false,message:"Não encontrei um caminho acessível até esse lugar."};const action=affordancesFor(chosen.destination)[0];if(!startRoute(p,chosen.destination,{type:"go_to",destination:intent.destination}))return {ok:false,message:"Não encontrei um caminho seguro até lá."};const objectId=chosen.destination.buildingId;objectReservations.set(objectId,p.character.id);p.interaction={action:action.id,effects:action.needs,duration:action.duration,remaining:action.duration,objectId,animation:action.animation};p.target={x:chosen.destination.x,z:chosen.destination.z};p.path=chosen.path;p.destinationKey=objectId;return {ok:true};
+        const choices=destinations.filter((d)=>d.kind==="place"&&d.buildingKind===intent.destination&&!objectReservations.has(reservationKey(d))).map((d)=>({destination:d,path:findNpcPath(p.pos,d,npcBlockedCells)})).filter((item)=>item.path.length).sort((a,b)=>a.path.length-b.path.length),chosen=choices[0];
+        if(!chosen)return {ok:false,message:"Não encontrei um caminho acessível até esse lugar."};const action=affordancesFor(chosen.destination)[0];if(!startRoute(p,chosen.destination,{type:"go_to",destination:intent.destination}))return {ok:false,message:"Não encontrei um caminho seguro até lá."};const objectId=reservationKey(chosen.destination);objectReservations.set(objectId,p.character.id);p.interaction={place:chosen.destination.buildingId,action:action.id,effects:action.needs,duration:action.duration,remaining:action.duration,objectId,animation:action.animation};p.target={x:chosen.destination.x,z:chosen.destination.z};p.path=chosen.path;p.destinationKey=objectId;return {ok:true};
       }
       if(intent.type==="sit_together"){
-        const seats=destinations.filter((d)=>d.kind==="park").filter((d)=>!objectReservations.has(d.buildingId||d.kind)).map((d)=>({destination:d,path:findNpcPath(p.pos,d,npcBlockedCells),playerDistance:Math.hypot(d.x-player.x,d.z-player.z)})).filter((item)=>item.path.length&&item.playerDistance<13).sort((a,b)=>a.playerDistance-b.playerDistance||a.path.length-b.path.length),chosen=seats[0];
-        if(!chosen)return {ok:false,message:"Não achei um assento livre perto de você."};const objectId=chosen.destination.buildingId||chosen.destination.kind;objectReservations.set(objectId,p.character.id);p.command={type:"sit_together",destination:objectId};p.target={x:chosen.destination.x,z:chosen.destination.z};p.path=chosen.path;p.activity="walk";p.interaction={action:"sit",effects:{comfort:8,social:5},duration:90,remaining:90,objectId,animation:"sit"};return {ok:true};
+        const seats=destinations.filter((d)=>d.kind==="park"||d.buildingKind==="cafe").filter((d)=>!objectReservations.has(reservationKey(d))).map((d)=>({destination:d,path:findNpcPath(p.pos,d,npcBlockedCells),playerDistance:Math.hypot(d.x-player.x,d.z-player.z)})).filter((item)=>item.path.length&&item.playerDistance<13).sort((a,b)=>a.playerDistance-b.playerDistance||a.path.length-b.path.length),chosen=seats[0];
+        if(!chosen)return {ok:false,message:"Não achei um assento livre perto de você."};const objectId=reservationKey(chosen.destination);releaseInteraction(p);objectReservations.set(objectId,p.character.id);p.command={type:"sit_together",destination:objectId};p.target={x:chosen.destination.x,z:chosen.destination.z};p.path=chosen.path;p.activity="walk";p.interaction={action:"sit",effects:{comfort:8,social:5},duration:90,remaining:90,objectId,animation:"sit"};return {ok:true};
       }
       if(intent.type==="stand"){if(p.command?.type==="sit_together")return stop();return {ok:true,message:"Já estou de pé."};}
       if(intent.type==="go_home"){
@@ -775,7 +815,7 @@ export default function Mapa() {
       }
       return {ok:false,message:"Não consigo executar esse pedido aqui."};
     };
-    window.__vnMapNpcPersist=()=>{saveNpcRoutines();saveSimulation(Object.fromEntries(people.map((p)=>[p.character.id,{...p.simulation,position:p.pos,target:p.target,needs:p.needs,personality:p.personality,visits:p.visits,lastAction:p.lastAction,interaction:p.interaction||null,command:p.command||null,activity:p.activity}])));};
+    window.__vnMapNpcPersist=()=>{saveNpcRoutines();persistPeople();};
     const cachedAvatarReleases = [];
 
     snapshotRef.current=()=>{
@@ -1106,8 +1146,8 @@ export default function Mapa() {
       const dt = Math.min(clock.getDelta(), 0.05);
       updateTimeOfDay(dt);
       simulationElapsed+=dt;saveElapsed+=dt;narrativeElapsed+=dt;
-      if(saveElapsed>=12){saveSimulation(Object.fromEntries(people.map((p)=>[p.character.id,{...p.simulation,position:p.pos,target:p.target,needs:p.needs,personality:p.personality,visits:p.visits,lastAction:p.lastAction,interaction:p.interaction||null,command:p.command||null,activity:p.activity}])));saveElapsed=0;}
-      if(narrativeElapsed>=30){let world=loadSocialRelationships();let needsWrite=false;let full=loadSimulation();const expired=expireDueEvents({version:2,characters:full,relationships:world});world=expired.world.relationships;if(expired.count){full=expired.world.characters;needsWrite=true;}for(const p of people){const attempted=makeAutonomousInitiative({version:2,characters:full,relationships:world},p.character.id);if(attempted.created){full[p.character.id]=attempted.world.characters[p.character.id];needsWrite=true;}}if(needsWrite)saveSocialWorld({version:2,characters:full,relationships:world});narrativeElapsed=0;}
+      if(saveElapsed>=12){persistPeople();saveElapsed=0;}
+      if(narrativeElapsed>=30){commitSocial((stored)=>{let world=expireDueEvents(stored).world;for(const p of people)world=makeAutonomousInitiative(world,p.character.id).world;return world;});narrativeElapsed=0;}
       roofs.forEach((roof,index)=>{roof.visible=!buildingEntries[index]?.exterior&&insideBuilding!==index&&!topViewRef.current;});
       if(insideCommercial){
         const crossedThreshold=insideCommercial.isInside(player.x,player.z);
@@ -1121,26 +1161,48 @@ export default function Mapa() {
         p.mixer?.update(dt);p.araAvatar?.update(dt);
         p.playerRelationship=getRelationship(relationshipsRef.current,"player",p.character.id);
         updateNpcNeeds(p,dt*24/900);
-        p.emotions=decayEmotions(p.emotions||p.simulation.emotions||{},dt*1000);p.simulation.emotions=p.emotions;
+        p.emotions=socialCache.characters[p.character.id]?.emotions||{};
         p.nextThink=(p.nextThink||0)-dt;
-        const urgentNeed=Math.min(p.needs.hunger??100,p.needs.energy??100)<5;
-        if(urgentNeed&&p.command&&p.command.type!=="wait"&&!p.urgentInterruption){const interrupted=p.command.type;releaseInteraction(p);p.command=null;p.playerConversationActive=false;p.activity="idle";p.path=[];p.wait=0;p.nextThink=0;p.urgentInterruption=true;window.dispatchEvent(new CustomEvent("vn-npc-action-interrupted",{detail:{npcId:p.character.id,action:interrupted,need:(p.needs.hunger??100)<5?"fome":"energia"}}));}
-        else if(!urgentNeed)p.urgentInterruption=false;
+        const urgent=urgentNeed(p);
+        if(urgent&&p.command&&p.command.type!=="wait"&&!p.urgentInterruption){const interrupted=p.command.type;releaseInteraction(p);p.command=null;p.playerConversationActive=false;p.activity="idle";p.path=[];p.wait=0;p.nextThink=0;p.urgentInterruption=true;window.dispatchEvent(new CustomEvent("vn-npc-action-interrupted",{detail:{npcId:p.character.id,action:interrupted,need:(p.needs.hunger??100)<8?"fome":"energia"}}));}
+        else if(!urgent)p.urgentInterruption=false;
         if(p.command?.type==="follow"){
           p.followRepathAt=(p.followRepathAt||0)-dt;const d=Math.hypot(p.pos.x-player.x,p.pos.z-player.z);
           if(d>2.9&&p.followRepathAt<=0){const angle=player.yaw,target={x:player.x+Math.sin(angle)*2.1,z:player.z+Math.cos(angle)*2.1},path=findNpcPath(p.pos,target,npcBlockedCells);if(path.length){p.target=target;p.path=path;p.activity="walk";p.stuck=0;}else if(d>12){p.command=null;p.activity="idle";}p.followRepathAt=.8;}
           else if(d<=2.1){p.path=[];p.activity="idle";}
         }
-        if(p.playerConversationActive&&!p.command){const d=Math.hypot(p.pos.x-player.x,p.pos.z-player.z);p.body?.lookAt(player.x,1.25,player.z);p.conversationNextMove=(p.conversationNextMove||0)-dt;if(d>3.2&&p.conversationNextMove<=0){const angle=player.yaw,target={x:player.x+Math.sin(angle)*2,z:player.z+Math.cos(angle)*2},path=findNpcPath(p.pos,target,npcBlockedCells);if(path.length){p.target=target;p.path=path;p.activity="walk";}p.conversationNextMove=1.2;}else if(d<2.4&&p.activity==="walk"){p.path=[];p.activity="idle";}}
-        if(p.command?.type==="sit_together"||p.interaction?.animation==="sit")p.body?.lookAt(player.x,1.25,player.z);
-        if((p.activity==="interacting"||p.activity==="social")&&p.interaction){p.interaction.remaining-=dt*24/900*60;if(p.interaction.remaining<=0){if(p.activity==="interacting"){p.needs={...p.needs,...Object.fromEntries(Object.entries(p.interaction.effects||{}).map(([key,effect])=>[key,Math.max(0,Math.min(100,(p.needs[key]||0)+effect))]))};const reserved=p.interaction.objectId;if(reserved&&objectReservations.get(reserved)===p.character.id)objectReservations.delete(reserved);if(p.command?.type==="go_to"||p.command?.type==="go_home")p.command=null;}p.activity="idle";p.interaction=null;p.wait=2;p.simulation.needs=p.needs;}}
-        if(p.activity==="idle"&&p.nextThink<=0&&mayRunAutonomy({command:p.command,playerConversationActive:p.playerConversationActive})){p.nextThink=3+ p.random()*4;const candidates=people.filter((other)=>other!==p&&Math.hypot(other.pos.x-p.pos.x,other.pos.z-p.pos.z)<2.8&&other.activity!=="social"&&!other.playerConversationActive);const partner=candidates.map((other)=>({other,score:socialUtility(p,other,getRelationship(relationshipsRef.current, p.character.id, other.character.id))})).sort((a,b)=>b.score-a.score)[0];if(partner&&partner.score>.55&&p.needs.social<86&&partner.other.needs.social<92){const q=partner.other;p.activity="social";p.interaction={remaining:5+ p.random()*7,partner:q.character.id};p.socialPartner=q.character.id;q.activity="social";q.interaction={remaining:p.interaction.remaining,partner:p.character.id};q.socialPartner=p.character.id;p.body?.lookAt(q.pos.x,1.35,q.pos.z);q.body?.lookAt(p.pos.x,1.35,p.pos.z);const rel=updateRelationship(relationshipsRef.current,p.character.id,q.character.id,{affinity:1.2,familiarity:2,trust:.6});relationshipsRef.current=rel;setRelationships(rel);p.needs.social=Math.min(100,p.needs.social+7);q.needs.social=Math.min(100,q.needs.social+7);p.simulation= { ...p.simulation, ...{ memories:[...(p.simulation.memories||[]),{type:"conversation",participant:q.character.id,at:Date.now(),importance:2}].slice(-40)} };q.simulation={...q.simulation,memories:[...(q.simulation.memories||[]),{type:"conversation",participant:p.character.id,at:Date.now(),importance:2}].slice(-40)};}}
+        if(p.playerConversationActive&&!p.command){const d=Math.hypot(p.pos.x-player.x,p.pos.z-player.z);faceToward(p,player.x,player.z);p.conversationNextMove=(p.conversationNextMove||0)-dt;if(d>3.2&&p.conversationNextMove<=0){const angle=player.yaw,target={x:player.x+Math.sin(angle)*2,z:player.z+Math.cos(angle)*2},path=findNpcPath(p.pos,target,npcBlockedCells);if(path.length){p.target=target;p.path=path;p.activity="walk";}p.conversationNextMove=1.2;}else if(d<2.4&&p.activity==="walk"){p.path=[];p.activity="idle";}}
+        if(p.command?.type==="sit_together"||p.interaction?.animation==="sit")faceToward(p,player.x,player.z);
+        if(p.activity==="social"&&p.interaction){p.interaction.remaining-=dt*24/900*60;const q=people.find((o)=>o.character.id===p.socialPartner);if(q)faceToward(p,q.pos.x,q.pos.z);if(p.interaction.remaining<=0||!q){endSocial(p);if(q&&q.socialPartner===p.character.id)endSocial(q);}}
+        else if(p.activity==="interacting"&&p.interaction){
+          p.interaction.remaining-=dt*24/900*60;
+          if(p.interaction.remaining<=0){
+            const command=p.command;freeSeat(p,p.interaction.objectId);const done=completeActivity(p);p.simulation.needs=p.needs;
+            const where=placeName(done.place)||placeName(done.objectId);
+            if(command&&["go_to","go_home","sit_together"].includes(command.type)){p.command=null;if(command.type!=="go_home")rememberFor(p,command.type==="go_to"?`O jogador e eu fomos até ${where}.`:"O jogador e eu passamos um tempo sentados juntos.",65);}
+            if(command?.type==="meetup"){p.command=null;const q=people.find((o)=>o.character.id===command.partner);if(q&&Math.hypot(q.pos.x-p.pos.x,q.pos.z-p.pos.z)<7)rememberFor(p,`Passei um tempo com ${q.character.name} em ${where}, como combinamos.`,58);}
+          }
+        }
+        if((p.activity==="idle"||p.activity==="interacting")&&p.nextThink<=0){
+          p.nextThink=4+p.random()*5;
+          if(availableForSocial(p)){
+            const near=people.filter((o)=>o!==p&&availableForSocial(o)&&Math.hypot(o.pos.x-p.pos.x,o.pos.z-p.pos.z)<2.8&&!blocked(p.pos,o.pos));
+            const q=near.length&&p.needs.social<92?pickPartner(p,near,relationshipsRef.current):null;
+            if(q){
+              let kind;
+              commitSocial((world)=>{const result=resolveEncounter(world,p,q,{place:placeName(p.interaction?.place)});kind=result.kind;return result.world;});
+              startSocial(p,q,6+p.random()*9,kind);faceToward(p,q.pos.x,q.pos.z);faceToward(q,p.pos.x,p.pos.z);
+              if(kind!=="conflict"){p.needs.social=Math.min(100,p.needs.social+12);q.needs.social=Math.min(100,q.needs.social+12);}
+              if(kind==="invitation")planMeetup(p,q);
+            }
+          }
+        }
         p.wait-=dt;
         if(p.activity==="pause"&&p.wait<=0)p.activity="walk";
         if(p.activity==="idle"&&p.wait<=0&&!p.command&&!p.playerConversationActive){
-          const availableDestinations=destinations.filter((destination)=>!objectReservations.has(destination.buildingId||destination.kind));
+          const availableDestinations=destinations.filter((d)=>(d.kind!=="home"||d.buildingId===p.homeId)&&!objectReservations.has(reservationKey(d)));
           const selected=decideNpcActivity(p,availableDestinations,people,worldTime,(from,to)=>findNpcPath(from,to,npcBlockedCells));
-          if(selected){const objectId=selected.destination.buildingId||selected.destination.kind;objectReservations.set(objectId,p.character.id);p.interaction={...p.interaction,objectId,remaining:selected.action.duration,effects:selected.action.needs};p.activity="walk";}
+          if(selected){const objectId=reservationKey(selected.destination);if(objectId)objectReservations.set(objectId,p.character.id);p.interaction={...p.interaction,objectId,remaining:selected.action.duration,effects:selected.action.needs};p.activity="walk";}
           else {
           const reachable=destinations.map((destination)=>{
             const route=findNpcPath(p.pos,destination,npcBlockedCells);if(!route.length)return null;
@@ -1159,7 +1221,7 @@ export default function Mapa() {
           }
         }
         while(p.activity==="walk"&&p.path.length&&Math.hypot(p.pos.x-p.path[0].x,p.pos.z-p.path[0].z)<.35)p.path.shift();
-        if(p.activity==="walk"&&!p.path.length&&p.interaction){p.activity="interacting";p.wait=0;p.body?.lookAt(p.target.x,1.25,p.target.z);}
+        if(p.activity==="walk"&&!p.path.length&&p.interaction){p.activity="interacting";p.wait=0;faceToward(p,p.target.x,p.target.z);}
         else if(p.activity==="walk"&&!p.path.length){
           p.activity="idle";p.wait=4+p.random()*17;p.visits[p.destinationKey]=(p.visits[p.destinationKey]||0)+1;saveNpcRoutines();
         }
@@ -1171,14 +1233,17 @@ export default function Mapa() {
         let walking=false;
         if(distance>.12&&p.moveSpeed>.035){
           const step=Math.min(distance,dt*p.moveSpeed),nx=p.pos.x+vx/distance*step,nz=p.pos.z+vz/distance*step;
-          if(npcPointClear(nx,nz)&&!people.some((other)=>other!==p&&Math.hypot(nx-other.pos.x,nz-other.pos.z)<.72)){
+          // Dois NPCs frente a frente travariam para sempre: depois de um tempo, um passa.
+          p.passing=Math.max(0,(p.passing||0)-dt);
+          const crowded=!p.passing&&people.some((other)=>{if(other===p||other.indoors)return false;const next=Math.hypot(nx-other.pos.x,nz-other.pos.z);return next<.72&&next<Math.hypot(p.pos.x-other.pos.x,p.pos.z-other.pos.z);});
+          if(npcPointClear(nx,nz)&&!crowded){
             walking=p.moveSpeed>.08;p.pos.x=nx;p.pos.z=nz;
             p.stuck=0;
             if(p.body&&walking){
               const targetYaw=Math.atan2(-vx,-vz)+((p.vrm||p.gltfModel)?Math.PI:0),delta=Math.atan2(Math.sin(targetYaw-p.body.rotation.y),Math.cos(targetYaw-p.body.rotation.y));
               p.body.rotation.y+=delta*Math.min(1,dt*5.5);
             }
-          } else if(++p.stuck>45){p.path=findNpcPath(p.pos,p.target,npcBlockedCells);p.stuck=0;if(!p.path.length){p.activity="idle";p.wait=1+p.random()*3;}}
+          } else if(++p.stuck>45){if(crowded)p.passing=3;p.path=findNpcPath(p.pos,p.target,npcBlockedCells);p.stuck=0;if(!p.path.length){p.activity="idle";p.wait=1+p.random()*3;}}
         }
         const stride=Math.min(1,p.moveSpeed/.65);
         if(p.mixer){const next=walking?p.walkAction:p.idleAction;if(next&&next!==p.currentAction){next.reset().play();p.currentAction?.crossFadeTo(next,.2,false);p.currentAction=next;}}
@@ -1198,8 +1263,11 @@ export default function Mapa() {
         }
         if(p.body){p.body.position.x=p.pos.x;p.body.position.z=p.pos.z;if(p.activity==="interacting"&&p.interaction?.animation==="exercise")p.body.position.y=.035*Math.abs(Math.sin(performance.now()*.004));else if(p.activity==="interacting"&&p.interaction?.animation==="relax")p.body.position.y=-.025;else if(p.activity==="interacting"&&p.interaction?.animation==="sit")p.body.position.y=-.14;else if(p.activity==="social")p.body.position.y=.018*Math.sin(performance.now()*.003);else if(!p.moveSpeed)p.body.position.y=0;}
         p.tag.position.set(p.pos.x,2.08,p.pos.z);
+        p.indoors=p.activity==="interacting"&&Boolean(p.interaction?.indoor);
+        if(p.body){p.body.visible=!p.indoors;p.body.rotation.z=p.activity==="social"?.025*Math.sin(performance.now()*.004+p.walkCycle):0;}
+        p.tag.visible=!p.indoors;
       }
-      if(simulationElapsed>=1){setDiagnosticData(people.map((p)=>({id:p.character.id,name:p.character.name,needs:{...p.needs},personality:p.personality,emotions:p.emotions,activity:p.activity,target:p.target,interaction:p.interaction,decision:p.decision,relationships:people.filter((other)=>other!==p).map((other)=>({name:other.character.name,...getRelationship(relationshipsRef.current,p.character.id,other.character.id)})),memories:p.simulation.memories||[],navigation:p.path?.length?`${p.path.length} pontos de rota`:"parado"})));simulationElapsed=0;}
+      if(simulationElapsed>=1){setDiagnosticData(people.map((p)=>({id:p.character.id,name:p.character.name,needs:{...p.needs},personality:p.personality,emotions:p.emotions,activity:p.activity,target:p.target,interaction:p.interaction,decision:p.decision,relationships:people.filter((other)=>other!==p).map((other)=>({name:other.character.name,...getRelationship(relationshipsRef.current,p.character.id,other.character.id)})),memories:socialCache.characters[p.character.id]?.memories||[],navigation:p.path?.length?`${p.path.length} pontos de rota`:"parado"})));simulationElapsed=0;}
       const turnInput = visualConversationRef.current ? 0 : axis("ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight");
       if (thirdPersonRef.current && !topViewRef.current) thirdCamera.yaw += turnInput * TURN * dt;
       else if (!topViewRef.current) player.yaw += turnInput * TURN * dt;
@@ -1297,7 +1365,7 @@ export default function Mapa() {
         const vz = p.pos.z - player.z;
         const d = Math.hypot(vx, vz);
         const facing = (-Math.sin(player.yaw) * vx - Math.cos(player.yaw) * vz) / d;
-        if (d < bestDist && facing > 0.6 && !blocked(player, p.pos)) {
+        if (!p.indoors && d < bestDist && facing > 0.6 && !blocked(player, p.pos)) {
           best = p.character;
           bestDist = d;
         }
@@ -1372,10 +1440,14 @@ export default function Mapa() {
         {playerAvatarLoading && <p className="mt-2 text-xs text-white/65">Carregando avatar…</p>}
         {playerAvatarError && <p role="status" className="mt-2 max-w-56 text-xs text-rose-200">{playerAvatarError}</p>}
       </div>}
-      <button onClick={() => {setDiagnosticOpen(v=>!v);if(near)setDiagnosticNpc(near.id);}} className="absolute left-5 top-28 rounded-full bg-black/70 px-3 py-2 text-xs">DiagnÃ³stico NPC</button>
-      {diagnosticOpen&&<div className="absolute right-5 top-20 max-h-[75vh] w-80 overflow-auto rounded-2xl bg-slate-950/90 p-4 text-xs"><div className="mb-2 flex justify-between"><b>DiagnÃ³stico NPC</b><button onClick={()=>setDiagnosticOpen(false)}>Fechar</button></div><div className="mb-2 flex flex-wrap gap-1">{diagnosticData.map((npc)=><button key={npc.id} onClick={()=>setDiagnosticNpc(npc.id)} className="rounded bg-white/10 px-2 py-1">{npc.name}</button>)}</div>{(()=>{const npc=diagnosticData.find((item)=>item.id===diagnosticNpc);return npc?<><b>{npc.name}</b><p>{npc.activity} · {npc.interaction?.action||"sem interação"} · {npc.navigation}</p><p>Destino: {npc.interaction?.objectId||"—"} ({Math.round(npc.target?.x||0)}, {Math.round(npc.target?.z||0)})</p>{Object.entries(npc.needs).map(([key,value])=><div key={key}>{key}: {Math.round(value)}</div>)}<p className="mt-2">{Object.entries(npc.personality).filter(([,v])=>typeof v==="number").map(([key,value])=>`${key} ${Math.round(value)}`).join(" · ")}</p><p>{npc.decision?.reason||"Sem decisão ainda"}</p>{npc.decision?.options?.map((option)=><p key={`${option.action}-${option.destination}`}>{option.action} / {option.destination}: {option.score.toFixed(2)}</p>)}<p className="mt-2">Relações: {npc.relationships.map((relation)=>`${relation.name} ${Math.round(relation.affinity)} (${Math.round(relation.familiarity)})`).join(" · ")}</p><p>Memórias: {npc.memories.slice(-5).map((memory)=>memory.action||memory.participant||memory.place||memory.type).join(" · ")}</p></>:<p>Selecione um NPC próximo ou pela lista.</p>;})()}</div>}
-      {socialOpen && <div className={`absolute left-5 ${topView || thirdPerson ? "top-44" : "top-28"} w-64 rounded-2xl border border-white/10 bg-slate-950/90 p-4 shadow-xl backdrop-blur`}>
+      <button onClick={() => {setDiagnosticOpen(v=>!v);if(near)setDiagnosticNpc(near.id);}} className="absolute left-5 top-28 rounded-full bg-black/70 px-3 py-2 text-xs">Diagnóstico NPC</button>
+      {diagnosticOpen&&<div className="absolute right-5 top-20 max-h-[75vh] w-80 overflow-auto rounded-2xl bg-slate-950/90 p-4 text-xs"><div className="mb-2 flex justify-between"><b>Diagnóstico NPC</b><button onClick={()=>setDiagnosticOpen(false)}>Fechar</button></div><div className="mb-2 flex flex-wrap gap-1">{diagnosticData.map((npc)=><button key={npc.id} onClick={()=>setDiagnosticNpc(npc.id)} className="rounded bg-white/10 px-2 py-1">{npc.name}</button>)}</div>{(()=>{const npc=diagnosticData.find((item)=>item.id===diagnosticNpc);return npc?<><b>{npc.name}</b><p>{npc.activity} · {npc.interaction?.action||"sem interação"} · {npc.navigation}</p><p>Destino: {npc.interaction?.objectId||"—"} ({Math.round(npc.target?.x||0)}, {Math.round(npc.target?.z||0)})</p>{Object.entries(npc.needs).map(([key,value])=><div key={key}>{key}: {Math.round(value)}</div>)}<p className="mt-2">{Object.entries(npc.personality).filter(([,v])=>typeof v==="number").map(([key,value])=>`${key} ${Math.round(value)}`).join(" · ")}</p><p>{npc.decision?.reason||"Sem decisão ainda"}</p>{npc.decision?.options?.map((option)=><p key={`${option.action}-${option.destination}`}>{option.action} / {option.destination}: {option.score.toFixed(2)}</p>)}<p className="mt-2">Relações: {npc.relationships.map((relation)=>`${relation.name} ${Math.round(relation.affinity)} (${Math.round(relation.familiarity)})`).join(" · ")}</p><p>Memórias: {npc.memories.slice(-5).map((memory)=>memory.action||memory.participant||memory.place||memory.type).join(" · ")}</p></>:<p>Selecione um NPC próximo ou pela lista.</p>;})()}</div>}
+      {socialOpen && <div className={`absolute left-5 z-10 max-h-[60vh] overflow-y-auto ${topView || thirdPerson ? "top-44" : "top-28"} w-64 rounded-2xl border border-white/10 bg-slate-950/90 p-4 shadow-xl backdrop-blur`}>
         <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Users className="h-4 w-4"/>Laços da escola</h2>
+        <div className="mb-3 max-h-48 space-y-1 overflow-auto text-xs text-white/70">
+          {diagnosticData.map((npc)=><p key={npc.id}><b>{npc.name}</b>: {npc.activity==="walk"?"a caminho":ACTIVITY_LABELS[npc.interaction?.action]||"por aí"}{npc.relationships.filter((r)=>r.familiarity>0).map((r)=>` · ${relationshipStage(r)} de ${r.name}`).join("")}</p>)}
+          {recentHappenings(loadSocialWorld()).map((m)=><p key={m.id} className="text-white/45">{m.name}: {m.summary}</p>)}
+        </div>
         <p className="mb-3 text-xs text-white/50">Converse para fortalecer seus vínculos.</p>
         <div className="space-y-3">{(characters||[]).map(c=>{const raw=relationships[relationshipKey("player",c.id)]||relationships[c.id]||0;const score=typeof raw==="number"?raw:(raw.affinity||0);return <div key={c.id} className="flex items-center justify-between gap-2 text-sm"><span className="flex min-w-0 items-center gap-2 truncate"><UserRound className="h-4 w-4 shrink-0 text-fuchsia-300"/>{c.name}</span><span className="shrink-0 text-amber-300">{"★".repeat(Math.max(1,Math.min(5,Math.round(score/20)+1)))}<span className="text-white/20">{"★".repeat(4-Math.max(0,Math.min(4,Math.round(score/20))))}</span></span></div>})}</div>
       </div>}
