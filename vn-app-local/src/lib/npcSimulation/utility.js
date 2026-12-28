@@ -1,6 +1,7 @@
 import { affordancesFor } from "./affordances.js";
 import { scheduleBias } from "./schedule.js";
 import { recentActivityPenalty } from "./memory.js";
+import { personalityBias } from "./behavior.js";
 export function hashUnit(text) {
   let s = 2166136261; for (const c of String(text)) s = Math.imul(s ^ c.charCodeAt(0), 16777619);
   return (s >>> 0) / 4294967296;
@@ -28,7 +29,7 @@ export function scoreActions(person, destinations, others, hour, now = Date.now(
     const relation = person.playerRelationship || {};
     const socialMood = ((mood.affection?.intensity || 0) + (mood.gratitude?.intensity || 0) - (mood.anger?.intensity || 0) - (mood.anxiety?.intensity || 0) + (relation.affinity || 0) * .25 + (relation.trust || 0) * .15 - (relation.resentment || 0) * .35) / 240;
     const crowd = others.filter((other) => Math.hypot(other.pos.x - destination.x, other.pos.z - destination.z) < 3).length;
-    const score = deficit + trait * .27 + (action.preference === "social" ? socialMood : 0) + scheduleBias(action.id, hour, shift) + favorite + company - routeDistance / 110 - recentActivityPenalty(person, action.id, now) - crowd * .12 + person.random() * .12;
+    const score = deficit + trait * .27 + (action.preference === "social" ? socialMood : 0) + scheduleBias(action.id, hour, shift) * (.5 + (p.organization ?? 50) / 100) + favorite + company + personalityBias(person, action, destination, crowd, hour) - routeDistance / 110 * (1.5 - (p.activity ?? 50) / 100) - recentActivityPenalty(person, action.id, now) - crowd * .12 + person.random() * .24 * (1.3 - (p.organization ?? 50) / 100);
     return { action, destination, score };
   })).sort((a, b) => b.score - a.score);
 }

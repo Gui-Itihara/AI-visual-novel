@@ -6,6 +6,8 @@
 - Conversas, fofoca, conflito, pazes, romance (adultos), convites com encontro; vida na ausência.
 - Pedidos (seguir, esperar, sentar, ir, casa) e lembranças do que foi feito junto.
 - Retrato PNG no modo Visual Novel.
+- Navegação fina com rotas suavizadas, giro e aceleração graduais, desvio e recuperação.
+- Exploração, vitrines, fonte, bancos; personalidade pesa em destino, ritmo e rotina.
 
 ## Pendências
 - NPCs não entram nos prédios comerciais (usam a fachada); em casa ficam ocultos.
@@ -13,6 +15,9 @@
 - Encontros entre NPCs são pouco frequentes; calibrar após jogar.
 - Retrato não tem expressão por emoção sem calibração facial.
 - `Mapa.jsx` precisa ser dividido quando for alterado de novo.
+
+- NPCs não entram na escola nem nos interiores; ao seguir, esperam do lado de fora.
+- Qualidade visual das animações ainda não avaliada por uma pessoa.
 
 ## Testes
 `npm test` e `npm run build`. Verificado em Chrome headless sem Ollama/Kokoro.

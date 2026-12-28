@@ -33,6 +33,7 @@ export function completeActivity(p) {
     places[done.place] = Math.min(8, (places[done.place] || 0) + 1);
     p.personality = { ...p.personality, preferences: { ...p.personality.preferences, places } };
   }
+  if (done?.objectId || done?.place) { const key = done.objectId || done.place; p.visits = { ...p.visits, [key]: (p.visits?.[key] || 0) + 1 }; }
   p.activity = "idle"; p.interaction = null; p.wait = 2;
   return done;
 }

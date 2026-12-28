@@ -16,9 +16,12 @@ export const AFFORDANCES = {
     act("watch_tv", { fun: 28, comfort: 14 }, 80, "sit", "solitude"),
     act("computer", { fun: 24, social: 8, energy: -4 }, 60, "sit", "curious"),
   ],
+  window: [act("window_shop", { fun: 10 }, 12, "look", "curious")],
+  view: [act("observe", { fun: 10, comfort: 8 }, 18, "look", "solitude")],
+  explore: [act("explore", { fun: 14, comfort: 2 }, 8, "look", "curious"), act("wander", { fun: 9, comfort: 3 }, 1, "idle", "active")],
   street: [act("stroll", { fun: 8, comfort: 3 }, 24, "idle", "curious")],
 };
-export const ACTIVITY_LABELS = { eat: "comendo", social: "conversando", read: "lendo", exercise: "treinando", shower: "tomando banho", browse: "olhando as vitrines", snack: "lanchando", relax: "descansando no parque", sleep: "dormindo", cook: "cozinhando", rest: "descansando", watch_tv: "assistindo TV", computer: "usando o computador", stroll: "passeando", sit: "sentado", return_home: "voltando para casa" };
+export const ACTIVITY_LABELS = { eat: "comendo", social: "conversando", read: "lendo", exercise: "treinando", shower: "tomando banho", browse: "olhando as vitrines", snack: "lanchando", relax: "descansando no parque", sleep: "dormindo", cook: "cozinhando", rest: "descansando", watch_tv: "assistindo TV", computer: "usando o computador", stroll: "passeando", wander: "passeando sem pressa", explore: "explorando", window_shop: "olhando uma vitrine", observe: "observando a fonte", sit: "sentado", return_home: "voltando para casa" };
 export const affordancesFor = (destination) => AFFORDANCES[destination.kind === "place" ? destination.buildingKind : destination.kind] || AFFORDANCES.street;
 // Cada ponto de uso é reservado individualmente; casas não precisam de reserva.
 export const reservationKey = (d) => (d.kind === "home" ? null : d.slotId || d.buildingId || `${d.kind}:${d.x},${d.z}`);

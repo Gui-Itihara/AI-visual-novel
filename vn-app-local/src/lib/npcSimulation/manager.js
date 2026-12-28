@@ -22,7 +22,7 @@ export function decideNpcActivity(person, destinations, people, hour, pathfinder
     if (top.length === 3) break;
   }
   if (!top.length) return null;
-  const viable = top.filter((entry) => entry.score >= top[0].score - .35);
+  const viable = top.filter((entry) => entry.score >= top[0].score - .5 * (1.3 - (person.personality.organization ?? 50) / 100));
   const choice = viable[Math.floor(person.random() * viable.length)];
   beginInteraction(person, choice, routes.get(choice.destination));
   person.lastAction = choice.action.id; person.decision = { chosen: choice.action.id, score: choice.score, reason: `necessidades + personalidade; destino ${choice.destination.buildingId || choice.destination.kind}`, options: top.map(({ action, destination, score }) => ({ action: action.id, destination: destination.buildingId || destination.kind, score })) };

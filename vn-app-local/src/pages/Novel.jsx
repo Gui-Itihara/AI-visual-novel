@@ -82,7 +82,7 @@ export default function Novel({ embedded=false, characterId: embeddedCharacterId
 
   useEffect(()=>{
     if(!embedded)return undefined;
-    const onInterrupted=(event)=>{if(event.detail?.npcId===id)setError(`${character?.name||"O personagem"} interrompeu a atividade porque precisa cuidar da ${event.detail.need}.`);};
+    const onInterrupted=(event)=>{if(event.detail?.npcId===id)setError(event.detail.message||`${character?.name||"O personagem"} interrompeu a atividade porque precisa cuidar da ${event.detail.need}.`);};
     window.addEventListener("vn-npc-action-interrupted",onInterrupted);
     return ()=>window.removeEventListener("vn-npc-action-interrupted",onInterrupted);
   },[embedded,id,character?.name]);
