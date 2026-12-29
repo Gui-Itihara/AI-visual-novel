@@ -11,19 +11,19 @@ const furniturePromises = new Map();
 const pbrMaps = new Map();
 const textureLoader = new THREE.TextureLoader();
 
-function componentLibrary() {
+export function componentLibrary() {
   componentLibraryPromise ||= new GLTFLoader().loadAsync(COMPONENT_URL).then((gltf) => gltf.scene);
   return componentLibraryPromise;
 }
 
-function furnitureTemplate(asset) {
+export function furnitureTemplate(asset) {
   if (!furniturePromises.has(asset)) {
     furniturePromises.set(asset, new GLTFLoader().loadAsync(`${POLYHAVEN_ROOT}/${asset}/${asset}_1k.gltf`).then((gltf) => gltf.scene));
   }
   return furniturePromises.get(asset);
 }
 
-function loadPbr(surface, repeat = 2) {
+export function loadPbr(surface, repeat = 2) {
   if (!pbrMaps.has(surface)) {
     const base = `${MATERIAL_ROOT}/${surface}/${surface}`;
     pbrMaps.set(surface, Promise.all([
@@ -104,7 +104,20 @@ function box(parent, name, size, position, material, bevel = 0.035) {
   return mesh;
 }
 
-function addKitchen(group, plan) {
+// Ajusta um modelo de móvel às medidas do item, apoiado no chão.
+export function placeFurniture(template, item) {
+  const instance = template.clone(true); instance.name = `Furniture ${item.id}`;
+  instance.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(instance), size = bounds.getSize(new THREE.Vector3());
+  const scale = Math.min(item.size[0] / (size.x || 1), item.size[1] / (size.y || 1), item.size[2] / (size.z || 1));
+  instance.scale.setScalar(scale);
+  instance.position.set(item.position[0], -bounds.min.y * scale, item.position[2]);
+  instance.rotation.y = item.rotation || 0;
+  instance.traverse((object) => { if (object.isMesh) { object.castShadow = true; object.receiveShadow = true; } });
+  return instance;
+}
+
+export function addKitchen(group, plan) {
   const wood = new THREE.MeshStandardMaterial({ color: "#654431", roughness: 0.42 });
   const front = new THREE.MeshStandardMaterial({ color: "#d6d4ca", roughness: 0.5 });
   const stone = new THREE.MeshStandardMaterial({ color: "#c5c6bf", roughness: 0.28, metalness: 0.025 });
@@ -151,7 +164,7 @@ function addKitchen(group, plan) {
   }
 }
 
-function addBathroom(group, plan, masonry, roomLights) {
+export function addBathroom(group, plan, masonry, roomLights) {
   const porcelain = new THREE.MeshStandardMaterial({ color: "#e8e8e2", roughness: 0.2 });
   const chrome = new THREE.MeshStandardMaterial({ color: "#a9b1b2", metalness: 0.86, roughness: 0.2 });
   const stone = new THREE.MeshStandardMaterial({ color: "#9ea29d", roughness: 0.35 });
@@ -198,7 +211,7 @@ function addCurtain(group, { axis = "x", center, length, y = 1.7, x = 0, z = 0, 
   }
 }
 
-function addPlant(group, x, z, scale = 1) {
+export function addPlant(group, x, z, scale = 1) {
   const potMat = new THREE.MeshStandardMaterial({ color: "#77736b", roughness: 0.72 });
   const soil = new THREE.MeshStandardMaterial({ color: "#35281e", roughness: 1 });
   const foliage = ["#45684e", "#557858", "#6d875e"].map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.92, side: THREE.DoubleSide }));
@@ -211,7 +224,7 @@ function addPlant(group, x, z, scale = 1) {
   }
 }
 
-function addInteriorDetails(group, plan, roomLights) {
+export function addInteriorDetails(group, plan, roomLights) {
   const wood = new THREE.MeshStandardMaterial({ color: "#684932", roughness: 0.56 });
   const woodLight = new THREE.MeshStandardMaterial({ color: "#94704f", roughness: 0.62 });
   const screen = new THREE.MeshStandardMaterial({ color: "#101719", metalness: 0.08, roughness: 0.14 });
@@ -537,14 +550,7 @@ export async function createResidentialHouse(definition, scene, isActive = () =>
     try {
       const template = await furnitureTemplate(item.asset);
       if (!isActive()) return;
-      const instance = template.clone(true); instance.name = `Furniture ${item.id}`;
-      instance.updateMatrixWorld(true);
-      const bounds = new THREE.Box3().setFromObject(instance), size = bounds.getSize(new THREE.Vector3());
-      const scale = Math.min(item.size[0] / (size.x || 1), item.size[1] / (size.y || 1), item.size[2] / (size.z || 1));
-      instance.scale.setScalar(scale);
-      instance.position.set(item.position[0], -bounds.min.y * scale, item.position[2]);
-      instance.rotation.y = item.rotation || 0;
-      instance.traverse((object) => { if (object.isMesh) { object.castShadow = true; object.receiveShadow = true; } });
+      const instance = placeFurniture(template, item);
       group.add(instance);
     } catch (error) {
       console.warn(`Could not load residential furniture ${item.asset}`, error);

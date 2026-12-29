@@ -1,3 +1,4 @@
+import { createParkBench } from "@/lib/parkBench";
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import * as THREE from "three";
@@ -615,10 +616,7 @@ export default function Mapa() {
     const jet=new THREE.Mesh(new THREE.CylinderGeometry(.16,.3,1.3,12),new THREE.MeshStandardMaterial({color:"#8c918d",metalness:.45,roughness:.35}));jet.position.set(fountainX,1.3,fountainZ);scene.add(jet);
     const benchMat=new THREE.MeshStandardMaterial({color:"#70543d",roughness:.77});
     for(const {x:benchX,z:benchZ,rotation} of BENCHES){
-      const bench=new THREE.Group();bench.position.set(benchX,.48,benchZ);bench.rotation.y=rotation;scene.add(bench);
-      const seat=new THREE.Mesh(new THREE.BoxGeometry(2.2,.12,.52),benchMat);seat.position.y=.48;bench.add(seat);
-      const back=new THREE.Mesh(new THREE.BoxGeometry(2.2,.72,.1),benchMat);back.position.set(0,.84,-.2);bench.add(back);
-      for(const side of[-.82,.82]){const leg=new THREE.Mesh(new THREE.BoxGeometry(.12,.48,.38),lampMat);leg.position.set(side,.22,0);bench.add(leg);}
+      createParkBench(scene,{x:benchX,z:benchZ,rotation},benchMat,lampMat);
     }
     const flowerGeometry=new THREE.SphereGeometry(.12,7,5),flowerMat=new THREE.MeshStandardMaterial({color:"#d99ab0",roughness:.9});
     const flowerPositions=[];for(let i=0;i<44;i++){const a=i/44*Math.PI*2,r=5.2+(i%3)*.45;flowerPositions.push([fountainX+Math.cos(a)*r,fountainZ+Math.sin(a)*r]);}

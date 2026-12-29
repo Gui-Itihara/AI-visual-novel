@@ -74,7 +74,7 @@ function orientPoint(plan, along, depthOffset = 0) {
   return side === "west" ? [depthOffset, along] : side === "east" ? [width - depthOffset, along] : side === "north" ? [along, depthOffset] : [along, depth - depthOffset];
 }
 
-function buildShopInterior(plan, data, interior, solid, collision) {
+export function buildShopInterior(plan, data, interior, solid, collision) {
   const { width: w, depth: d } = plan, { kind } = data;
   const dark = new THREE.MeshStandardMaterial({ color: "#303234", metalness: 0.38, roughness: 0.46 });
   const wood = new THREE.MeshStandardMaterial({ color: plan.counter, roughness: 0.62 });

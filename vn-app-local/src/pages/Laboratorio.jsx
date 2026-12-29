@@ -17,15 +17,17 @@ import { cruiseSpeed, shouldAbandon } from "@/lib/npcSimulation/behavior";
 import { actionAcknowledgement, interpretPlayerIntent, mayRunAutonomy } from "@/lib/npcSimulation/playerIntent";
 import { ACTIVITY_LABELS, affordancesFor } from "@/lib/npcSimulation/affordances";
 import { NEED_KEYS } from "@/lib/npcSimulation/needs";
-import { LAB_LAYOUT, LAB_TILE, LAB_OBJECTS, labChairs, labNavigationOptions, LAB_WALLS, LAB_TREES, LAB_RAMP, LAB_SPAWN, labDestinations, labHeightAt } from "@/lib/labWorld";
+import { LAB_LAYOUT, LAB_TILE, LAB_OBJECTS, labChairs, labNavigationOptions, LAB_WALLS, LAB_TREES, LAB_RAMP, LAB_SPAWN, labDestinations, labHeightAt, LAB_DECOR, LAB_DOORS } from "@/lib/labWorld";
 
+import { PROPS, doorFrame, labSurfaces } from "@/lib/labKit";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import LabSocialPanel from "@/components/LabSocialPanel";
 import { cancelIntent, openIntent, tickAction } from "@/lib/npcSimulation/socialBrain";
 
 const NEEDS = { hunger: "Fome (saciedade)", energy: "Energia", hygiene: "Higiene", social: "Socialização", fun: "Diversão", comfort: "Conforto" };
 const TRAITS = { curiosity: "Curiosidade", activity: "Atividade", sociability: "Sociabilidade", organization: "Organização" };
 const PHASES = { approach: "indo até o objeto", align: "alinhando", enter: "assumindo a postura", active: "em uso", exit: "levantando / encerrando" };
-const LAYERS = { path: "Caminho e waypoints", blocked: "Células bloqueadas", free: "Áreas transitáveis", points: "Pontos de interação", radius: "Raio do corpo" };
+const LAYERS = { path: "Caminho e waypoints", blocked: "Células bloqueadas", free: "Áreas transitáveis", points: "Pontos de interação", radius: "Raio do corpo", labels: "Nomes dos objetos", shadows: "Sombras" };
 
 // Cria o estado temporário: cópia do salvo; nada daqui é gravado.
 function createPerson(character) {
@@ -72,7 +74,7 @@ export default function Laboratorio() {
   const [run, setRun] = useState(0);
   const [view, setView] = useState(null);
   const [error, setError] = useState("");
-  const [ui, setUi] = useState({ autonomy: true, paused: false, speed: 1, follow: false, running: false, path: false });
+  const [ui, setUi] = useState({ autonomy: true, paused: false, speed: 1, follow: false, running: false, path: false, shadows: true });
   const uiRef = useRef(ui); uiRef.current = ui;
   const [order, setOrder] = useState("");
   const [reply, setReply] = useState("");
@@ -86,13 +88,19 @@ export default function Laboratorio() {
     let renderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "low-power" }); }
     catch { setError("Este navegador não conseguiu abrir o 3D (WebGL)."); return undefined; }
-    renderer.setPixelRatio(1); host.appendChild(renderer.domElement);
+    renderer.setPixelRatio(1); renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping; host.appendChild(renderer.domElement);
     let dead = false, frame = 0, body = null;
     const scene = new THREE.Scene(); scene.background = new THREE.Color("#bcd3d8");
     const camera = new THREE.PerspectiveCamera(50, 1, .1, 200); camera.position.set(22, 30, 52);
     const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(22, 0, 16); controls.maxPolarAngle = 1.45;
     const hemi = new THREE.HemisphereLight("#eaf4ff", "#5b6656", 1.6), sun = new THREE.DirectionalLight("#ffe3bd", 1.8);
-    sun.position.set(10, 30, 8); scene.add(hemi, sun);
+    sun.position.set(12, 30, 30); sun.target.position.set(22, 0, 17); scene.add(hemi, sun, sun.target);
+    sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -.0004; sun.shadow.normalBias = .03;
+    Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, far: 90 });
+    const names = new THREE.Group(); scene.add(names);
+    // Reflexo de ambiente: sem ele os materiais PBR dos móveis ficam quase pretos.
+    const pmrem = new THREE.PMREMGenerator(renderer), environment = pmrem.fromScene(new RoomEnvironment(), .04);
+    scene.environment = environment.texture; scene.environmentIntensity = .55; pmrem.dispose(); hemi.intensity = .9;
 
     const materials = new Map();
     const mat = (color) => materials.get(color) || materials.set(color, new THREE.MeshStandardMaterial({ color, roughness: .85 })).get(color);
@@ -100,24 +108,35 @@ export default function Laboratorio() {
     const label = (text, x, y, z, width = 1.8) => {
       const c = document.createElement("canvas"); c.width = 320; c.height = 64; const g = c.getContext("2d");
       g.fillStyle = "#123c3a"; g.fillRect(0, 0, 320, 64); g.fillStyle = "#fff"; g.font = "600 28px sans-serif"; g.textAlign = "center"; g.fillText(text, 160, 42, 300);
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) })); s.position.set(x, y, z); s.scale.set(width, width / 5, 1); scene.add(s);
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) })); s.position.set(x, y, z); s.scale.set(width, width / 5, 1); names.add(s);
     };
     const floor = { g: "#6f9461", s: "#cfc9bb", r: "#484b50" };
     const floors = LAB_LAYOUT.flatMap((row, r) => [...row].map((t, c) => box((c + .5) * LAB_TILE, -.1, (r + .5) * LAB_TILE, LAB_TILE, .2, LAB_TILE, floor[t])));
-    LAB_WALLS.forEach((w) => box(w.x, w.h / 2, w.z, w.w, w.h, w.d, w.color));
-    const chair = (x, z, yaw, color = "#8a5a36", w = .5) => {
-      box(x, .41, z, w, .08, .5, color);
-      box(x - Math.sin(yaw) * .28, .75, z - Math.cos(yaw) * .28, w, .6, .08, color);
+    floors.forEach((m) => { m.receiveShadow = true; });
+    const walls = LAB_WALLS.map((w) => { const m = box(w.x, w.h / 2, w.z, w.w, w.h, w.d, w.color); m.castShadow = true; m.receiveShadow = true; return m; });
+    const houseFloor = new THREE.Mesh(new THREE.PlaneGeometry(19, 13).rotateX(-Math.PI / 2), mat("#8a6a4c"));
+    houseFloor.position.set(10, .004, 7); houseFloor.receiveShadow = true; scene.add(houseFloor);
+    labSurfaces().then((s) => { if (dead) return; walls.forEach((w) => { w.material = s.wall; }); houseFloor.material = s.floor; }).catch(() => {});
+
+    // Caixa provisória até o modelo do jogo carregar (e se ele falhar).
+    const failed = [];
+    const place = (model, x, z, yaw = 0, fallback = null) => {
+      if (!model) return;
+      PROPS[model]().then((prop) => {
+        if (dead) return;
+        const holder = new THREE.Group(); holder.add(prop);
+        if (model !== "kitchen") { holder.position.set(x, labHeightAt(x, z), z); holder.rotation.y = yaw; }
+        scene.add(holder); fallback?.removeFromParent();
+      }).catch((e) => { console.warn(`Peça ${model} não carregou`, e); failed.push(model); });
     };
     LAB_OBJECTS.forEach((o) => {
-      if (o.use.back) chair(o.x, o.z, o.use.yaw, o.color, o.w);
-      else {
-        box(o.x, o.h / 2, o.z, o.w, o.h, o.d, o.color);
-        box(o.x, o.h + .04, o.z - o.d * .3, o.w * .7, .08, o.d * .25, "#f4efe4");
-      }
-      label(o.name, o.x, o.h + 1, o.z);
+      place(o.model, o.x, o.z, 0, box(o.x, o.h / 2, o.z, o.w, o.h, o.d, o.color));
+      label(o.name, o.x, o.h + .7, o.z, 1.6);
     });
-    labChairs().forEach((c) => chair(c.x, c.z, c.yaw));
+    // Cadeiras usadas: a frente do modelo (+z) acompanha a direção de quem senta.
+    labChairs().forEach((c) => place(c.model, c.x, c.z, c.yaw));
+    LAB_DECOR.forEach((p) => place(p.model, p.x, p.z, p.yaw));
+    LAB_DOORS.forEach((d) => doorFrame(d.width).then((frame) => { if (dead) return; frame.position.set(d.x, 0, d.z); frame.rotation.y = d.yaw; scene.add(frame); }).catch(() => {}));
     const book = box(0, -5, 0, .34, .24, .03, "#2f5d8a");
     LAB_TREES.forEach((t) => { box(t.x, 1, t.z, .35, 2, .35, "#6b4a32"); const top = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2, 1), mat("#47704a")); top.position.set(t.x, 2.6, t.z); scene.add(top); });
     const { x0, x1, z0, z1, height } = LAB_RAMP, zc = (z0 + z1) / 2, depth = z1 - z0;
@@ -209,7 +228,7 @@ export default function Laboratorio() {
 
     loadBody(person).then((loaded) => {
       if (dead) { loaded.ara?.release(); return; }
-      body = loaded; scene.add(body.root);
+      body = loaded; body.root.traverse((o) => { if (o.isMesh) o.castShadow = true; }); scene.add(body.root);
     }).catch((e) => setError(`Falha ao carregar o avatar: ${e.message}`));
 
     const simulate = (dt) => {
@@ -274,6 +293,7 @@ export default function Laboratorio() {
         if (spec?.pose === "read" && blend > .9) { book.position.set(person.pos.x + Math.sin(person.heading) * .42, body.lift + 1.2, person.pos.z + Math.cos(person.heading) * .42); book.rotation.set(-.5, person.heading, 0, "YXZ"); }
       }
       for (const k of Object.keys(layers)) layers[k].visible = Boolean(uiRef.current[k]);
+      names.visible = Boolean(uiRef.current.labels); sun.castShadow = Boolean(uiRef.current.shadows);
       ring.position.set(person.pos.x, y + .05, person.pos.z);
       hemi.intensity = hour > 6 && hour < 19 ? 1.6 : .6; sun.intensity = hour > 6 && hour < 19 ? 1.8 : .15;
       scene.background.set(hour > 6 && hour < 19 ? "#bcd3d8" : "#18243a");
@@ -305,7 +325,7 @@ export default function Laboratorio() {
       dead = true; cancelAnimationFrame(frame); observer.disconnect(); controls.dispose(); body?.ara?.release();
       if (body) scene.remove(body.root);
       scene.traverse((o) => { o.geometry?.dispose(); for (const m of [o.material].flat()) { m?.map?.dispose(); m?.dispose(); } });
-      renderer.dispose(); renderer.domElement.remove();
+      environment.dispose(); renderer.dispose(); renderer.domElement.remove();
     };
   }, [character, run]);
 

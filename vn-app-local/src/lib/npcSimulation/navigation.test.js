@@ -126,3 +126,14 @@ test("following a player who stands where NPCs cannot go leads to the closest re
   const route = nav.findPath(from, inside, { reach: 30 });
   assert.ok(route.length && route.at(-1).x > 3 && route.at(-1).x < 4);
 });
+
+test("laboratório mobiliado: peças não se sobrepõem e os ambientes se conectam", async () => {
+  const { LAB_OBJECTS, LAB_DECOR, labNavigationOptions } = await import("../labWorld.js");
+  const solid = [...LAB_OBJECTS, ...LAB_DECOR.filter((p) => p.w && p.model)];
+  for (const [i, a] of solid.entries()) for (const b of solid.slice(i + 1))
+    assert.ok(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - .05 || Math.abs(a.z - b.z) >= (a.d + b.d) / 2 - .05, `${a.name || a.model} x ${b.name || b.model}`);
+  const nav = createNavigation(labNavigationOptions());
+  for (const o of LAB_OBJECTS) assert.ok(nav.isFree(o.use.approach.x, o.use.approach.z), o.name);
+  // quarto → sala → área externa → convivência
+  for (const [from, to] of [[{ x: 4.65, z: 2.6 }, { x: 3, z: 11.25 }], [{ x: 3, z: 11.25 }, { x: 12, z: 2.1 }], [{ x: 12, z: 2.1 }, { x: 29.85, z: 11.1 }]]) assert.ok(nav.findPath(from, to).length);
+});
