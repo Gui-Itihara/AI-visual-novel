@@ -9,6 +9,8 @@ import {
   APPEARANCE_COLORS, AVATAR_MORPHS, applyCustomization, inspectCustomizationCapabilities,
   ARA3D_DEFAULTS, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization, savePlayerCustomization,
 } from "@/lib/avatarCustomization";
+import CharacterAIPanel from "@/components/CharacterAIPanel";
+import { mergeFace } from "@/lib/characterIntelligence";
 
 const CATEGORIES = [
   { id: "face", label: "Rosto" },
@@ -81,6 +83,9 @@ export default function AvatarCustomization() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const [mode, setMode] = useState("manual");
+  // Feições geradas pela semente do modelo atual, para ajustes não as apagarem.
+  const [face, setFace] = useState(null);
   const isPlayer = selectedKey === "player";
   const selectedCharacter = useMemo(() => characters?.find((item) => item.id === selectedKey) || null, [characters, selectedKey]);
   const npcModelId = selectedCharacter ? (selectedCharacter.map_vrm_id || selectedCharacter.vrm_id ? "vrm" : selectedCharacter.avatar_customization?.modelId || "production") : "production";
@@ -258,7 +263,8 @@ export default function AvatarCustomization() {
       model.scale.setScalar(normalScale);
       model.position.y = -bounds.min.y * normalScale;
       root.add(model);
-      root.rotation.y = Math.PI;
+      // O Ara já nasce de frente para a câmera; os outros modelos precisam girar.
+      root.rotation.y = araModel ? 0 : Math.PI;
       root.scale.set(draft.scale * draft.body.width, draft.scale * draft.body.height, draft.scale * draft.body.depth);
       root.position.y = -bounds.min.y * normalScale * draft.scale * draft.body.height;
       root.userData.groundOffset = -bounds.min.y * normalScale;
@@ -283,6 +289,12 @@ export default function AvatarCustomization() {
         controls.update();
       }
       setCapabilities(capability);
+      if (generated) {
+        const modifiers = generated.params?.modifiers || {};
+        setFace({ key: `${modelId}:${draft.ara?.faceSeed}`, modifiers });
+        // Ajustes de rosto pedidos para um personagem novo entram depois que a base existe.
+        if (draft.ara?.pendingModifiers) setDraft((current) => current.ara?.pendingModifiers ? { ...current, ara: mergeFace(current.ara, current.ara.pendingModifiers, modifiers) } : current);
+      }
       if (gltf.animations?.length) {
         const mixer = new THREE.AnimationMixer(model);
         mixerRef.current = mixer;
@@ -317,7 +329,8 @@ export default function AvatarCustomization() {
 
   const updateColor = (slot, value) => setDraft((current) => ({ ...current, colors: { ...current.colors, [slot]: value } }));
   const updateAraParam = (key, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, params: { ...current.ara?.params, [key]: key === "accessories" ? (value === "none" ? [] : [value]) : value } } }));
-  const updateAraModifier = (key, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, params: { ...current.ara?.params, modifiers: { ...current.ara?.params?.modifiers, [key]: Number(value) } } } }));
+  const baseModifiers = face?.key === `${modelId}:${draft.ara?.faceSeed}` ? face.modifiers : null;
+  const updateAraModifier = (key, value) => setDraft((current) => ({ ...current, ara: mergeFace({ ...current.ara, params: { ...current.ara?.params } }, { [key]: Number(value) }, baseModifiers) }));
   const updateMorph = (id, value) => setDraft((current) => ({ ...current, morphs: { ...current.morphs, [id]: Number(value) } }));
   const updateAraColor = (slot, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, colors: { ...current.ara?.colors, [slot]: value } } }));
   const setPlayerModel = (nextModelId) => {
@@ -473,9 +486,12 @@ export default function AvatarCustomization() {
         {error && <div role="alert" className="absolute bottom-16 left-1/2 max-w-[85%] -translate-x-1/2 rounded-xl border border-rose-200/20 bg-rose-950/75 px-4 py-3 text-sm text-rose-100">{error}</div>}
       </section>
       <aside className="border-t border-white/10 bg-[#0d0c16] p-4 lg:border-l lg:border-t-0 lg:p-5">
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.035] p-1">{CATEGORIES.map((item) => <button key={item.id} onClick={() => setCategory(item.id)} className={`rounded-lg px-1.5 py-2 text-[10px] ${category === item.id ? "bg-white/10 text-white" : "text-white/40 hover:text-white/75"}`}>{item.label}</button>)}</div>
+        <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-white/[0.035] p-1">{[["manual", "Manual"], ["ai", "Criar com IA"]].map(([id, label]) => <button key={id} aria-pressed={mode === id} onClick={() => setMode(id)} className={`rounded-lg py-2 text-xs ${mode === id ? "bg-fuchsia-200 text-slate-950" : "text-white/60"}`}>{label}</button>)}</div>
+        {mode === "ai" && <CharacterAIPanel key={selectedKey} draft={{ ...draft, modelId }} setDraft={setDraft} busy={loadingModel} baseModifiers={baseModifiers} />}
+        <div className={mode === "ai" ? "hidden" : ""}><div className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.035] p-1">{CATEGORIES.map((item) => <button key={item.id} onClick={() => setCategory(item.id)} className={`rounded-lg px-1.5 py-2 text-[10px] ${category === item.id ? "bg-white/10 text-white" : "text-white/40 hover:text-white/75"}`}>{item.label}</button>)}</div>
         <div className="mt-5"><h3 className="font-display text-xl">{CATEGORIES.find((item) => item.id === category)?.label}</h3><p className="mb-4 mt-1 text-xs leading-5 text-white/40">As opções aparecem somente quando a base declara o recurso correspondente.</p>{renderCategoryContent()}</div>
         <div className="mt-6 rounded-xl border border-white/8 bg-white/[0.025] p-3"><p className="text-[10px] uppercase tracking-[0.15em] text-white/35">Criador atual</p><p className="mt-1 text-sm text-white/75">Ara 3D Gen · {modelId === "ara3d-female" ? "personagem feminino" : "personagem masculino"}</p></div>
+        </div>
       </aside>
     </main>
   </div>;

@@ -90,6 +90,7 @@ export function normalizeCustomization(value, fallbackModel = "production") {
     faceSeed: Number.isInteger(Number(source.ara?.faceSeed)) ? Math.min(1000000000, Math.max(0, Number(source.ara.faceSeed))) : araDefaults.faceSeed,
     params: { ...araDefaults.params, ...(source.ara?.params && typeof source.ara.params === "object" ? source.ara.params : {}) },
     colors: source.ara?.colors && typeof source.ara.colors === "object" ? { ...source.ara.colors } : {},
+    ...(source.ara?.pendingModifiers && { pendingModifiers: source.ara.pendingModifiers }),
   } : null;
   return {
     version: 1,
@@ -99,6 +100,7 @@ export function normalizeCustomization(value, fallbackModel = "production") {
     colors,
     morphs,
     parts: {},
+    history: Array.isArray(source.history) ? source.history.slice(-10) : [],
     body,
     skinRoughness: roughness !== null && Number.isFinite(roughness) ? Math.min(1, Math.max(0.25, roughness)) : null,
     ara,
