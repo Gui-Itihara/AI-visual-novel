@@ -1,0 +1,357 @@
+import React, { useEffect, useRef } from "react";
+import { createBlinker } from "@/lib/avatarMotion";
+import { normalizeFace } from "@/lib/faceRig";
+import { getVoiceMetrics } from "@/lib/speech";
+import { CHANNELS } from "@/lib/digitalHuman/expressions";
+
+// Retrato 2.5D: a foto/ilustração é projetada numa malha densa e cada região do
+// rosto é deformada por canais independentes. Espaço "p": x em [0,1], y em [0,H/W].
+// A projeção em profundidade segue a mesma ideia do LiveAvatar (que continua
+// sendo o fallback).
+const GRID = 128;
+
+const VERT = `
+attribute vec2 aUV;
+uniform float uAspect, uD, uMw, uEyeScale, uBreath;
+uniform vec2 uFit, uEyeL, uEyeR, uMouthL, uMouthR, uNose;
+uniform vec4 uBrow;   // inner, outer, down, knit
+uniform vec4 uLid;    // wide, squint, blink, cheek
+uniform vec4 uMouthA; // smileL, smileR, frown, press
+uniform vec4 uMouthB; // part, pucker, nose, blush
+uniform vec4 uHead;   // yaw, pitch, roll, lean
+varying vec2 vUV, vP0, vP;
+
+float g(vec2 q) { return exp(-dot(q, q)); }
+
+vec2 eyes(vec2 p0, vec2 E, float side) {
+  vec2 disp = vec2(0.0);
+  float eh = 0.085 * uD * uEyeScale;
+  float ew = 0.27 * uD * uEyeScale;
+
+  // pálpebra superior: piscar e semicerrar
+  float yl = E.y + 0.9 * eh;
+  float wx = g(vec2((p0.x - E.x) / (1.25 * ew), 0.0));
+  float wy = smoothstep(E.y - 3.2 * eh, E.y - 1.2 * eh, p0.y) * (1.0 - smoothstep(yl, yl + 1.6 * eh, p0.y));
+  float closed = clamp(uLid.z + max(-uLid.x, 0.0) * 0.5, 0.0, 1.0);
+  disp.y += (yl - p0.y) * closed * 0.93 * wx * wy;
+  disp.y -= max(uLid.x, 0.0) * (1.0 - uLid.z) * 0.85 * eh * g((p0 - (E + vec2(0.0, -2.2 * eh))) / vec2(1.4 * ew, 1.3 * eh));
+  // pálpebra inferior sobe
+  disp.y -= uLid.y * 0.75 * eh * g((p0 - (E + vec2(0.0, 1.5 * eh))) / vec2(1.3 * ew, 1.1 * eh));
+
+  // sobrancelha, com pontas interna e externa independentes
+  float wb = g((p0 - (E + vec2(0.0, -0.32 * uD))) / vec2(0.46 * uD, 0.15 * uD));
+  float t = clamp(-(p0.x - E.x) * side / (0.36 * uD), -1.0, 1.0); // +1 = ponta interna
+  float inner = smoothstep(-0.4, 1.0, t);
+  float outer = smoothstep(-0.4, 1.0, -t);
+  disp.y -= (uBrow.x * inner * 0.13 + uBrow.y * (0.04 + outer * 0.08) - uBrow.z * (0.05 + inner * 0.07)) * uD * wb;
+  disp.x -= side * uBrow.w * 0.055 * uD * inner * wb;
+  return disp;
+}
+
+void main() {
+  vec2 p0 = vec2(aUV.x, aUV.y * uAspect);
+  vec2 p = p0;
+  vec2 M = 0.5 * (uMouthL + uMouthR);
+  float dx = p0.x - M.x;
+
+  p += eyes(p0, uEyeL, -1.0) + eyes(p0, uEyeR, 1.0);
+
+  // bochechas empurram a pele sob os olhos
+  p.y -= uLid.w * 0.065 * uD * (g((p0 - (uEyeL + vec2(-0.08 * uD, 0.62 * uD))) / vec2(0.34 * uD, 0.3 * uD))
+                              + g((p0 - (uEyeR + vec2(0.08 * uD, 0.62 * uD))) / vec2(0.34 * uD, 0.3 * uD)));
+  p.y -= uMouthB.z * 0.07 * uD * g((p0 - uNose) / vec2(0.26 * uD, 0.2 * uD));
+
+  float wL = g((p0 - uMouthL) / (0.4 * uMw));
+  float wR = g((p0 - uMouthR) / (0.4 * uMw));
+  p.y -= (uMouthA.x * wL + uMouthA.y * wR) * 0.2 * uMw;
+  p.x += (uMouthA.y * wR - uMouthA.x * wL) * 0.11 * uMw;
+  p.y += uMouthA.z * 0.17 * uMw * (wL + wR);
+  p.y -= uMouthA.z * 0.07 * uMw * g((p0 - M - vec2(0.0, 0.6 * uMw)) / vec2(0.5 * uMw, 0.35 * uMw));
+
+  float lips = g((p0 - M) / vec2(0.62 * uMw, 0.22 * uMw));
+  p.y += (M.y - p0.y) * uMouthA.w * 0.42 * lips;
+  p.x -= dx * uMouthB.y * 0.25 * g((p0 - M) / vec2(0.7 * uMw, 0.4 * uMw));
+
+  // queixo desce quando os lábios se separam
+  float G = uMouthB.x * 0.3 * uMw;
+  float jaw = exp(-pow(dx / (0.75 * uMw + 0.22 * uD), 2.0));
+  float up = smoothstep(M.y - 0.10 * uMw, M.y + 0.10 * uMw, p0.y);
+  float down = 1.0 - smoothstep(M.y + 0.10 * uMw, M.y + 0.9 * uMw + 0.55 * uD, p0.y);
+  p.y += G * up * down * jaw;
+
+  vP = p; vP0 = p0; vUV = aUV;
+
+  // ombros respiram e quase não acompanham a cabeça
+  float body = smoothstep(M.y + 0.9 * uD, M.y + 2.5 * uD, p0.y);
+  p.y -= uBreath * 0.02 * uD * body;
+
+  vec2 mid = 0.5 * (uEyeL + uEyeR);
+  vec2 C = vec2(mid.x, 0.5 * (mid.y + M.y));
+  vec2 q = (p0 - C) / vec2(1.65 * uD, 2.2 * uD);
+  float z = sqrt(max(0.0, 1.0 - dot(q, q))) * 0.72 * uD
+          + 0.22 * uD * g((p0 - C) / vec2(0.72 * uD, 0.92 * uD))
+          + 0.3 * uD * g((p0 - uNose) / vec2(0.16 * uD, 0.3 * uD));
+  float cy = cos(uHead.x), sy = sin(uHead.x), cp = cos(uHead.y), sp = sin(uHead.y);
+  vec3 v = vec3(p - C, z);
+  v = vec3(cy * v.x + sy * v.z, v.y, -sy * v.x + cy * v.z);
+  v = vec3(v.x, cp * v.y - sp * v.z, sp * v.y + cp * v.z);
+  vec2 turned = v.xy + C;
+  vec2 pivot = vec2(mid.x, M.y + 1.3 * uD);
+  vec2 r = turned - pivot;
+  float c = cos(uHead.z), s = sin(uHead.z);
+  turned = pivot + vec2(c * r.x - s * r.y, s * r.x + c * r.y);
+  p = mix(turned, p, body * 0.85);
+  p = C + (p - C) * (1.0 + uHead.w * 0.035);
+
+  vec2 clip = (vec2(p.x, p.y / uAspect) - 0.5) * 2.0 * uFit;
+  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+}
+`;
+
+const FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D uTex;
+uniform float uAspect, uD, uMw, uEyeScale;
+uniform vec2 uEyeL, uEyeR, uMouthL, uMouthR, uNose, uGaze;
+uniform vec4 uBrow, uLid, uMouthA, uMouthB;
+varying vec2 vUV, vP0, vP;
+
+float g(vec2 q) { return exp(-dot(q, q)); }
+float seg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+float iris(vec2 E) {
+  vec2 q = (vP0 - E) / (vec2(0.21, 0.07) * uD * uEyeScale);
+  return 1.0 - smoothstep(0.45, 1.0, length(q));
+}
+
+void main() {
+  // olhar: desloca só o miolo do olho, pálpebras e cílios ficam parados
+  float eye = max(iris(uEyeL), iris(uEyeR));
+  vec2 shift = uGaze * vec2(0.055, 0.022) * uD * eye;
+  vec4 tex = texture2D(uTex, vUV - vec2(shift.x, shift.y / uAspect));
+  vec3 rgb = tex.rgb;
+  float a = tex.a;
+
+  if (uMouthB.w > 0.01) {
+    vec2 bl = vec2(0.27, 0.15) * uD;
+    float b = g((vP0 - (uEyeL + vec2(0.0, 0.64 * uD))) / bl) + g((vP0 - (uEyeR + vec2(0.0, 0.64 * uD))) / bl);
+    rgb = mix(rgb, vec3(0.9, 0.3, 0.38) * a, clamp(b * uMouthB.w * 0.3, 0.0, 0.4));
+  }
+
+  // sulcos sutis: é o que separa uma expressão de uma imagem esticada
+  vec2 M = 0.5 * (uMouthL + uMouthR);
+  float thin = 0.028 * uD;
+  float fold = g(vec2(seg(vP0, uNose + vec2(-0.25 * uD, 0.02 * uD), uMouthL + vec2(-0.13 * uMw, -0.04 * uMw)) / thin, 0.0))
+             + g(vec2(seg(vP0, uNose + vec2(0.25 * uD, 0.02 * uD), uMouthR + vec2(0.13 * uMw, -0.04 * uMw)) / thin, 0.0));
+  float shade = fold * (uLid.w * 0.55 + (uMouthA.x + uMouthA.y) * 0.2 + uMouthB.z * 0.4) * 0.11;
+  vec2 mid = 0.5 * (uEyeL + uEyeR);
+  float by = mid.y - 0.34 * uD;
+  float knit = g(vec2(seg(vP0, vec2(mid.x - 0.06 * uD, by - 0.07 * uD), vec2(mid.x - 0.045 * uD, by + 0.07 * uD)) / (0.6 * thin), 0.0))
+             + g(vec2(seg(vP0, vec2(mid.x + 0.06 * uD, by - 0.07 * uD), vec2(mid.x + 0.045 * uD, by + 0.07 * uD)) / (0.6 * thin), 0.0));
+  shade += knit * uBrow.w * 0.12;
+  float lines = g(vec2((vP0.y - (by - 0.27 * uD)) / (0.6 * thin), 0.0)) + g(vec2((vP0.y - (by - 0.4 * uD)) / (0.6 * thin), 0.0));
+  shade += lines * g(vec2((vP0.x - mid.x) / (0.42 * uD), 0.0)) * max(0.0, uBrow.x + uBrow.y) * 0.035;
+  rgb *= 1.0 - clamp(shade, 0.0, 0.2);
+
+  float G = uMouthB.x * 0.3 * uMw;
+  float ax = 0.42 * uMw * (1.0 - 0.3 * uMouthB.y);
+  vec2 d = vP - vec2(M.x, M.y + 0.5 * G);
+  float q = pow(d.x / ax, 2.0);
+  if (q < 1.0 && G > 0.04 * uMw) {
+    float edge = abs(d.y) - 0.5 * G * sqrt(1.0 - q);
+    float mask = (1.0 - smoothstep(-0.02 * uMw, 0.02 * uMw, edge)) * smoothstep(0.04 * uMw, 0.1 * uMw, G);
+    float teeth = 1.0 - smoothstep(-0.3 * G, -0.05 * G, d.y);
+    vec3 inside = mix(vec3(0.14, 0.035, 0.045), vec3(0.72, 0.66, 0.62), teeth * 0.6 * (1.0 - q));
+    rgb = mix(rgb, inside * a, mask);
+  }
+  gl_FragColor = vec4(rgb, a);
+}
+`;
+
+const UNIFORMS = ["uAspect", "uFit", "uEyeL", "uEyeR", "uMouthL", "uMouthR", "uNose", "uD", "uMw", "uEyeScale",
+  "uBreath", "uBrow", "uLid", "uMouthA", "uMouthB", "uHead", "uGaze", "uTex"];
+
+// Velocidade de cada canal: olhos rápidos, boca média, cabeça e rubor lentos.
+const RATES = { gazeX: 18, gazeY: 18, lidWide: 12, squint: 9, browInner: 8, browOuter: 9, browDown: 8, browKnit: 7,
+  blush: 1.6, headYaw: 3, headPitch: 3.2, headRoll: 2.6, lean: 2.2 };
+
+const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+
+function createProgram(gl) {
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(`Shader: ${gl.getShaderInfoLog(shader)}`);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`Link: ${gl.getProgramInfoLog(program)}`);
+  return program;
+}
+
+function createMesh() {
+  const vertices = new Float32Array((GRID + 1) ** 2 * 2);
+  const indices = new Uint16Array(GRID * GRID * 6);
+  let k = 0;
+  for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { vertices[k++] = i / GRID; vertices[k++] = j / GRID; }
+  k = 0;
+  for (let j = 0; j < GRID; j++) {
+    for (let i = 0; i < GRID; i++) {
+      const a = j * (GRID + 1) + i, b = a + 1, c = a + GRID + 1, d = c + 1;
+      indices.set([a, b, c, b, d, c], k);
+      k += 6;
+    }
+  }
+  return { vertices, indices };
+}
+
+export default function DigitalHumanAvatar({ src, face, director, talkMode = "off", label = "", onUnsupported }) {
+  const canvasRef = useRef(null);
+  const live = useRef({});
+  live.current = { face, director, talkMode, onUnsupported };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    let disposed = false;
+    let raf = 0;
+    const fail = (error) => {
+      if (disposed) return;
+      disposed = true;
+      cancelAnimationFrame(raf);
+      if (error) console.warn("DigitalHumanAvatar:", error);
+      live.current.onUnsupported?.();
+    };
+    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true, powerPreference: "low-power" });
+    if (!gl) { fail(new Error("WebGL indisponível")); return undefined; }
+    const onLost = (event) => { event.preventDefault(); fail(new Error("Contexto WebGL perdido")); };
+    canvas.addEventListener("webglcontextlost", onLost);
+
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onerror = () => fail(new Error("Falha ao carregar o retrato"));
+    image.onload = () => { if (!disposed) { try { start(); } catch (error) { fail(error); } } };
+    image.src = src;
+
+    function start() {
+      const aspect = image.naturalHeight / image.naturalWidth;
+      const program = createProgram(gl);
+      gl.useProgram(program);
+      const loc = Object.fromEntries(UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]));
+      const mesh = createMesh();
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+      const attribute = gl.getAttribLocation(program, "aUV");
+      gl.enableVertexAttribArray(attribute);
+      gl.vertexAttribPointer(attribute, 2, gl.FLOAT, false, 0, 0);
+
+      let source = image;
+      const max = Math.min(2048, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      const size = Math.max(image.naturalWidth, image.naturalHeight);
+      if (size > max) {
+        source = document.createElement("canvas");
+        source.width = Math.round(image.naturalWidth * max / size);
+        source.height = Math.round(image.naturalHeight * max / size);
+        source.getContext("2d").drawImage(image, 0, 0, source.width, source.height);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.clearColor(0, 0, 0, 0);
+
+      const state = Object.fromEntries(CHANNELS.map((channel) => [channel, 0]));
+      const blinker = createBlinker();
+      const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? .25 : 1;
+      let last = performance.now();
+      let jawVoice = 0;
+
+      const frame = (now) => {
+        if (disposed) return;
+        try {
+          raf = requestAnimationFrame(frame);
+          const dt = Math.min(.05, (now - last) / 1000);
+          last = now;
+          const t = now / 1000;
+          const current = live.current;
+          const sample = current.director.sample(now);
+          for (const channel of CHANNELS) {
+            state[channel] = damp(state[channel], sample.channels[channel], RATES[channel] || 7.5, dt);
+          }
+          // Só há boca em movimento quando o personagem já usa a voz existente.
+          jawVoice = damp(jawVoice, current.talkMode === "audio" ? getVoiceMetrics().level * .8 : 0, 20, dt);
+
+          const rig = normalizeFace(current.face);
+          const point = (q) => [q.x, q.y * aspect];
+          const eL = point(rig.eyeL), eR = point(rig.eyeR), mL = point(rig.mouthL), mR = point(rig.mouthR);
+          const d = Math.max(.03, Math.hypot(eR[0] - eL[0], eR[1] - eL[1]));
+          const mw = Math.max(.02, Math.hypot(mR[0] - mL[0], mR[1] - mL[1]));
+          const midY = (eL[1] + eR[1]) / 2;
+          const nose = [(eL[0] + eR[0]) / 2, midY + .6 * ((mL[1] + mR[1]) / 2 - midY)];
+          const k = rig.intensity / .8;
+          const hm = rig.headMotion * calm;
+
+          const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+          const width = Math.round(canvas.clientWidth * ratio), height = Math.round(canvas.clientHeight * ratio);
+          if (width < 2 || height < 2) return;
+          if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+          gl.viewport(0, 0, width, height);
+          const imageRatio = 1 / aspect, canvasRatio = width / height;
+          const fit = imageRatio > canvasRatio ? [1, canvasRatio / imageRatio] : [imageRatio / canvasRatio, 1];
+
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.uniform1f(loc.uAspect, aspect);
+          gl.uniform2f(loc.uFit, fit[0] * .95, fit[1] * .95);
+          gl.uniform2fv(loc.uEyeL, eL);
+          gl.uniform2fv(loc.uEyeR, eR);
+          gl.uniform2fv(loc.uMouthL, mL);
+          gl.uniform2fv(loc.uMouthR, mR);
+          gl.uniform2fv(loc.uNose, nose);
+          gl.uniform1f(loc.uD, d);
+          gl.uniform1f(loc.uMw, mw);
+          gl.uniform1f(loc.uEyeScale, rig.eyeScale);
+          gl.uniform1f(loc.uBreath, Math.sin(t * 1.45) * calm);
+          gl.uniform4f(loc.uBrow, state.browInner * k, state.browOuter * k, state.browDown * k, state.browKnit * k);
+          gl.uniform4f(loc.uLid, state.lidWide * k, state.squint * k, blinker.update(now), state.cheek * k);
+          gl.uniform4f(loc.uMouthA, state.smileL * k, state.smileR * k, state.frown * k, state.lipPress * k);
+          gl.uniform4f(loc.uMouthB, Math.min(1, state.lipsPart * k + jawVoice), state.pucker * k, state.noseWrinkle * k, state.blush * k);
+          gl.uniform4f(loc.uHead,
+            (state.headYaw + (.022 * Math.sin(t * .31) + .012 * Math.sin(t * .77 + 1))) * hm,
+            (state.headPitch + .012 * Math.sin(t * .43 + .5) + .004 * Math.sin(t * 1.45)) * hm,
+            (state.headRoll + .009 * Math.sin(t * .7) + .004 * Math.sin(t * 1.9 + 1.3)) * hm,
+            state.lean * hm);
+          gl.uniform2f(loc.uGaze, state.gazeX, state.gazeY);
+          gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
+          if (canvas.dataset.state !== sample.state) canvas.dataset.state = sample.state;
+          if (canvas.dataset.expression !== sample.expression) canvas.dataset.expression = sample.expression;
+        } catch (error) {
+          fail(error);
+        }
+      };
+      raf = requestAnimationFrame(frame);
+    }
+
+    // O contexto não é descartado manualmente: o StrictMode remonta o efeito no
+    // mesmo canvas e precisa dele válido.
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      canvas.removeEventListener("webglcontextlost", onLost);
+    };
+  }, [src]);
+
+  return <canvas key={src} ref={canvasRef} role="img" aria-label={label} data-testid="digital-human" className="block h-full w-full" />;
+}

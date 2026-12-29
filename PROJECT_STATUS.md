@@ -6,6 +6,10 @@
 - Conversas, fofoca, conflito, pazes, romance (adultos), convites com encontro; vida na ausência.
 - Pedidos (seguir, esperar, sentar, ir, casa) e lembranças do que foi feito junto.
 - Retrato PNG no modo Visual Novel.
+- Visual Novel: retrato calibrado vira personagem 2.5D expressivo (`src/lib/digitalHuman/` +
+  `DigitalHumanAvatar.jsx`); sem calibração ou sem WebGL, volta ao retrato anterior. Uma só caixa
+  com a última fala; o histórico continua salvo. Sem código de terceiros novo (Realtime_human,
+  OpenTalking e LiveTalking avaliados: animação por áudio/GPU, nada reaproveitado).
 - Navegação fina com rotas suavizadas, giro e aceleração graduais, desvio e recuperação.
 - Exploração, vitrines, fonte, bancos; personalidade pesa em destino, ritmo e rotina.
 
@@ -14,6 +18,8 @@
 - Sem animações de sentar, ler, comer ou gesticular (só postura deslocada e balanço).
 - Encontros entre NPCs são pouco frequentes; calibrar após jogar.
 - Retrato não tem expressão por emoção sem calibração facial.
+- Personagem digital ainda não é fotorrealista: deforma uma única imagem. Falta testar com Ollama
+  real, medir FPS na HD 520 e avaliar o visual com os retratos do jogo.
 - `Mapa.jsx` precisa ser dividido quando for alterado de novo.
 
 - NPCs não entram na escola nem nos interiores; ao seguir, esperam do lado de fora.

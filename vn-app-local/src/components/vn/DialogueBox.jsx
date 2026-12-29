@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 
+// Caixa única com a última fala do personagem. Rola por dentro quando a fala é
+// longa, para nunca avançar sobre o rosto.
 export default function DialogueBox({ speaker, text, typing }) {
   const [shown, setShown] = useState(text || "");
   // Guarda quanto já foi "digitado" entre re-renders. Assim, quando o texto
   // cresce aos poucos (streaming do Ollama), a animação continua de onde
   // parou em vez de reiniciar do zero a cada pedaço novo.
   const shownRef = useRef(text || "");
+  const scrollRef = useRef(null);
 
   useEffect(() => {
     if (!text) {
@@ -14,11 +16,7 @@ export default function DialogueBox({ speaker, text, typing }) {
       setShown("");
       return;
     }
-    // Só reinicia do zero se o texto novo não for uma continuação do atual
-    // (ex: trocou de fala/personagem no meio).
-    if (!text.startsWith(shownRef.current)) {
-      shownRef.current = "";
-    }
+    if (!text.startsWith(shownRef.current)) shownRef.current = "";
     const t = setInterval(() => {
       if (shownRef.current.length >= text.length) {
         clearInterval(t);
@@ -30,16 +28,17 @@ export default function DialogueBox({ speaker, text, typing }) {
     return () => clearInterval(t);
   }, [text]);
 
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (box) box.scrollTop = shown.length < (text || "").length ? box.scrollHeight : box.scrollTop;
+  }, [shown, text]);
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="rounded-3xl border border-white/15 bg-black/55 p-6 backdrop-blur-xl"
-    >
-      <p className="font-display text-sm uppercase tracking-[0.25em] text-white/50">{speaker}</p>
-      <p className="mt-3 min-h-[3.5rem] text-lg leading-relaxed text-white">
-        {typing ? <span className="text-white/40">…</span> : shown}
-      </p>
-    </motion.div>
+    <div data-testid="dialogue" aria-live="polite" className="rounded-2xl border border-white/15 bg-black/65 px-5 py-3 backdrop-blur-xl">
+      <p className="text-sm font-semibold text-violet-200">{speaker}</p>
+      <div ref={scrollRef} className="mt-1 max-h-[18dvh] min-h-[1.75rem] overflow-y-auto whitespace-pre-wrap text-base leading-relaxed text-white sm:text-lg">
+        {typing ? <span className="text-white/45">…</span> : shown}
+      </div>
+    </div>
   );
 }
