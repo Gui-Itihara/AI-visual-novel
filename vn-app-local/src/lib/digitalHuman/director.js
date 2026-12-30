@@ -1,7 +1,7 @@
 // Máquina de estados visuais. Recebe eventos da conversa e devolve, a cada
 // quadro, os canais faciais desejados. Não usa React, DOM nem LLM.
-import { blendChannels, expressionChannels } from "./expressions.js";
-import { moodExpression } from "./appraisal.js";
+import { blendChannels, expressionChannels, personaStyle } from "./expressions.js";
+import { moodExpression, personaTraits } from "./appraisal.js";
 
 export const STATES = ["repouso", "recebendo", "lendo", "pensando", "reagindo", "respondendo", "retornando"];
 
@@ -18,6 +18,7 @@ export function createDirector({ random = Math.random } = {}) {
   let holdMs = 0;
   let saccade = { x: 0, y: 0 };
   let nextSaccade = 0;
+  let style = {};
 
   const go = (next, now) => { phase = next; since = now; };
 
@@ -33,6 +34,7 @@ export function createDirector({ random = Math.random } = {}) {
   }
 
   return {
+    setPersona(persona) { style = personaStyle(personaTraits(persona)); },
     setMood(emotions) { mood = moodExpression(emotions); },
     setTyping(value, now) {
       typing = Boolean(value);
@@ -88,7 +90,7 @@ export function createDirector({ random = Math.random } = {}) {
       } else if (phase === "lendo") {
         const sweep = ((elapsed % 700) / 700) * 2 - 1; // olhos varrendo as linhas
         const hint = elapsed > 320 && appraisal ? expressionChannels(appraisal.expression, appraisal.intensity * .55) : {};
-        layer = blendChannels(use("atento", .9), hint, { gazeX: sweep * .45, gazeY: .55 });
+        layer = blendChannels(use("concentracao", .9), hint, { gazeX: sweep * .45, gazeY: .55 });
       } else if (phase === "pensando") {
         const hint = appraisal ? expressionChannels(appraisal.expression, appraisal.intensity * .4) : {};
         const side = Math.floor(elapsed / 2600) % 2 === 0 ? 1 : -.6;
@@ -97,6 +99,10 @@ export function createDirector({ random = Math.random } = {}) {
       } else if (phase === "reagindo" && felt) {
         // Ataque rápido, como uma expressão espontânea.
         layer = use(felt.expression, felt.intensity * Math.min(1, .45 + elapsed / 500));
+        // Mistura: o que o jogador disse continua presente sob a emoção da resposta.
+        if (appraisal && appraisal.cue !== "neutral" && appraisal.expression !== felt.expression) {
+          layer = blendChannels(layer, expressionChannels(appraisal.expression, appraisal.intensity * .25));
+        }
       } else if (phase === "respondendo" && felt) {
         layer = use(felt.expression, felt.intensity * .72);
       } else if (phase === "retornando" && felt) {
@@ -110,6 +116,7 @@ export function createDirector({ random = Math.random } = {}) {
       const averted = Math.abs(channels.gazeX) + Math.abs(channels.gazeY) > .5;
       channels.gazeX = Math.max(-1, Math.min(1, channels.gazeX + saccade.x * (averted ? .4 : 1)));
       channels.gazeY = Math.max(-1, Math.min(1, channels.gazeY + saccade.y * (averted ? .4 : 1)));
+      for (const name of Object.keys(style)) channels[name] = Math.max(-1, Math.min(1, channels[name] * style[name]));
       return { state: phase, expression, intensity, channels };
     },
   };

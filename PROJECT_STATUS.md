@@ -8,7 +8,10 @@
 - Retrato PNG no modo Visual Novel.
 - Visual Novel: retrato calibrado vira personagem 2.5D expressivo (`src/lib/digitalHuman/` +
   `DigitalHumanAvatar.jsx`); sem calibração ou sem WebGL, volta ao retrato anterior. Uma só caixa
-  com a última fala; o histórico continua salvo. Sem código de terceiros novo (Realtime_human,
+  com a última fala; o histórico continua salvo. Calibração automática com MediaPipe Face Landmarker
+  (`@mediapipe/tasks-vision` 0.10.35 fixo, Apache 2.0; a 1.x envia métricas ao Google). Rodar
+  `npm run setup:face` uma vez. Cabeça 3D ARKit opcional via `VITE_FACE_MODEL_URL` (teste:
+  `tools/human3d/ict_to_glb.py`, ICT-FaceKit, MIT). Sem outro código de terceiros (Realtime_human,
   OpenTalking e LiveTalking avaliados: animação por áudio/GPU, nada reaproveitado).
 - Navegação fina com rotas suavizadas, giro e aceleração graduais, desvio e recuperação.
 - Exploração, vitrines, fonte, bancos; personalidade pesa em destino, ritmo e rotina.

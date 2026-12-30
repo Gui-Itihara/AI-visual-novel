@@ -37,4 +37,4 @@
 
 /* Palco do Visual Novel: os retratos (PNG, VRM, 3D, vídeo) ocupam só a área
    livre acima da caixa de diálogo, sem nada sobre o rosto. */
-.vn-stage > div { top: 0 !important; bottom: 0 !important; height: 100% !important; }
+.vn-stage > div:not([class*="!h-auto"]) { top: 0 !important; bottom: 0 !important; height: 100% !important; }

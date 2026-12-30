@@ -16,7 +16,6 @@ import { actionAcknowledgement, interpretPlayerIntent } from "@/lib/npcSimulatio
 import DigitalHumanPortrait from "@/components/vn/DigitalHumanPortrait";
 import { createDirector } from "@/lib/digitalHuman/director";
 import { appraiseMessage, reactionForReply, reactionFromEmotions } from "@/lib/digitalHuman/appraisal";
-import { isValidFace } from "@/lib/faceRig";
 
 // Carregado só quando o personagem tem modelo 3D.
 const VrmAvatar = lazy(() => import("@/components/vn/VrmAvatar"));
@@ -111,6 +110,7 @@ export default function Novel({ embedded=false, characterId: embeddedCharacterId
     };
   }, [talkingVideoUrl]);
 
+  useEffect(() => { directorRef.current.setPersona(character?.persona); }, [character]);
   useEffect(() => { directorRef.current.setMood(socialWorld.characters?.[id]?.emotions); }, [socialWorld, id]);
   useEffect(() => { directorRef.current.setTyping(Boolean(input.trim()), performance.now()); }, [input]);
 
@@ -248,22 +248,18 @@ export default function Novel({ embedded=false, characterId: embeddedCharacterId
       talkText={line}
     />
   );
-  const calibrated = isValidFace(character.avatar_face);
   const portrait = (
     <DigitalHumanPortrait
       src={character.avatar_url}
+      characterId={character.id}
       face={character.avatar_face}
       name={character.name}
       director={directorRef.current}
       talkMode={talkMode}
-      enabled={Boolean(character.avatar_url) && calibrated}
+      modelUrl={import.meta.env.VITE_FACE_MODEL_URL}
       fallback={classicPortrait}
     />
   );
-  const calibrationHint = character.avatar_url && !calibrated
-    ? <Link to={`/editor?id=${id}`} className="text-xs text-amber-200 underline">Marque olhos e boca para ativar as expressões</Link>
-    : null;
-
   if(embedded){
     const chat=viewMode==="chat";
     return <section className={chat?"absolute bottom-5 right-5 z-50 flex max-h-[min(70vh,620px)] w-[min(92vw,390px)] flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/90 text-white shadow-2xl backdrop-blur-xl":"fixed inset-0 z-[60] overflow-hidden bg-[#080711] text-white"} aria-label={`Conversa com ${character.name}`}>
@@ -275,7 +271,7 @@ export default function Novel({ embedded=false, characterId: embeddedCharacterId
         {error&&<p role="status" className="mx-3 mb-2 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-200">{error}</p>}
         <form onSubmit={(e)=>{e.preventDefault();send();}} className="flex shrink-0 gap-2 border-t border-white/10 p-3"><Input value={input} onChange={(e)=>setInput(e.target.value)} disabled={thinking||renderingVideo} placeholder="Escreva uma mensagem…" className="h-10 min-w-0 rounded-xl border-white/15 bg-white/5 text-sm text-white placeholder:text-white/35"/><Button type="submit" disabled={thinking||renderingVideo||!input.trim()} aria-label="Enviar mensagem" className="h-10 w-10 shrink-0 rounded-xl bg-violet-400 p-0 text-slate-950 hover:bg-violet-300">{thinking?<Loader2 className="h-4 w-4 animate-spin"/>:<Send className="h-4 w-4"/>}</Button></form>
       </>:<div className="relative z-10 flex h-full min-h-0 flex-col">
-        <header className="flex shrink-0 items-center justify-between gap-3 px-5 py-3 sm:px-9"><div className="min-w-0"><p className="truncate text-xl font-semibold drop-shadow-lg">{character.name}</p>{narrativeStatus&&<p className="text-xs text-white/65">{narrativeStatus.stage}{primaryEmotion&&primaryEmotion[1].intensity>=18?` · ${emotionLabels[primaryEmotion[0]]||"emocionado"}`:""}</p>}{calibrationHint}</div><div className="flex gap-2"><button onClick={()=>switchMode("chat")} className="rounded-full bg-black/55 px-4 py-2 text-sm backdrop-blur hover:bg-black/75">Chat Livre</button><button aria-label="Minimizar conversa" onClick={onMinimize} className="rounded-full bg-black/55 px-3 py-2 text-white/80">—</button><button aria-label="Encerrar conversa" onClick={onClose} className="rounded-full bg-black/55 px-3 py-2 text-white/80">×</button></div></header>
+        <header className="flex shrink-0 items-center justify-between gap-3 px-5 py-3 sm:px-9"><div className="min-w-0"><p className="truncate text-xl font-semibold drop-shadow-lg">{character.name}</p>{narrativeStatus&&<p className="text-xs text-white/65">{narrativeStatus.stage}{primaryEmotion&&primaryEmotion[1].intensity>=18?` · ${emotionLabels[primaryEmotion[0]]||"emocionado"}`:""}</p>}</div><div className="flex gap-2"><button onClick={()=>switchMode("chat")} className="rounded-full bg-black/55 px-4 py-2 text-sm backdrop-blur hover:bg-black/75">Chat Livre</button><button aria-label="Minimizar conversa" onClick={onMinimize} className="rounded-full bg-black/55 px-3 py-2 text-white/80">—</button><button aria-label="Encerrar conversa" onClick={onClose} className="rounded-full bg-black/55 px-3 py-2 text-white/80">×</button></div></header>
         <div className="vn-stage relative min-h-0 flex-1" data-testid="stage">{portrait}</div>
         <div className="mx-auto w-full max-w-3xl shrink-0 space-y-2 px-4 pb-4">
           {error&&<p role="status" className="rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-200">{error}</p>}
@@ -301,7 +297,6 @@ export default function Novel({ embedded=false, characterId: embeddedCharacterId
           </Link>
           <div className="min-w-0 text-center text-xs text-white/70">
             {narrativeStatus && <p className="truncate">{[narrativeStatus.stage, primaryEmotion && primaryEmotion[1].intensity >= 18 ? emotionLabels[primaryEmotion[0]] || "sentindo algo" : "", narrativeStatus.state.sharedEvents?.some((event) => ["pending", "scheduled", "in_progress"].includes(event.status)) ? "assunto pendente" : ""].filter(Boolean).join(", ")}</p>}
-            {calibrationHint}
           </div>
           <div className="flex gap-2">
             <Link to={`/editor?id=${id}`} className="rounded-full bg-black/40 p-2.5 text-white/70 backdrop-blur hover:text-white">

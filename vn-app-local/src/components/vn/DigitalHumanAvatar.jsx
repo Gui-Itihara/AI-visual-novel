@@ -1,8 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { createBlinker } from "@/lib/avatarMotion";
-import { normalizeFace } from "@/lib/faceRig";
 import { getVoiceMetrics } from "@/lib/speech";
-import { CHANNELS } from "@/lib/digitalHuman/expressions";
+import { createFaceAnimator } from "@/lib/digitalHuman/animator";
 
 // Retrato 2.5D: a foto/ilustração é projetada numa malha densa e cada região do
 // rosto é deformada por canais independentes. Espaço "p": x em [0,1], y em [0,H/W].
@@ -12,37 +10,42 @@ const GRID = 128;
 
 const VERT = `
 attribute vec2 aUV;
-uniform float uAspect, uD, uMw, uEyeScale, uBreath;
-uniform vec2 uFit, uEyeL, uEyeR, uMouthL, uMouthR, uNose;
+uniform float uAspect, uD, uMw, uSeam, uCenterX, uChinY, uBreath;
+uniform vec2 uFit, uMouthL, uMouthR, uNose;
+uniform vec4 uEye0, uEye1;     // centro.xy, meia largura, meia altura
+uniform vec4 uBrowP0, uBrowP1; // ponta interna.xy, externa.xy
 uniform vec4 uBrow;   // inner, outer, down, knit
 uniform vec4 uLid;    // wide, squint, blink, cheek
 uniform vec4 uMouthA; // smileL, smileR, frown, press
 uniform vec4 uMouthB; // part, pucker, nose, blush
 uniform vec4 uHead;   // yaw, pitch, roll, lean
+uniform float uStretch;
 varying vec2 vUV, vP0, vP;
 
 float g(vec2 q) { return exp(-dot(q, q)); }
 
-vec2 eyes(vec2 p0, vec2 E, float side) {
+vec2 eyes(vec2 p0, vec4 e, vec4 brow, float side) {
   vec2 disp = vec2(0.0);
-  float eh = 0.085 * uD * uEyeScale;
-  float ew = 0.27 * uD * uEyeScale;
+  vec2 E = e.xy;
+  float eh = max(e.w, 0.04 * uD);
+  float ew = 1.25 * e.z;
 
-  // pálpebra superior: piscar e semicerrar
-  float yl = E.y + 0.9 * eh;
-  float wx = g(vec2((p0.x - E.x) / (1.25 * ew), 0.0));
-  float wy = smoothstep(E.y - 3.2 * eh, E.y - 1.2 * eh, p0.y) * (1.0 - smoothstep(yl, yl + 1.6 * eh, p0.y));
+  // pálpebras seguem a abertura medida deste olho
+  float yl = E.y + 0.9 * e.w;
+  float wx = exp(-pow((p0.x - E.x) / (1.3 * ew), 4.0));
+  float wy = smoothstep(E.y - 4.0 * eh, E.y - 1.3 * eh, p0.y) * (1.0 - smoothstep(yl, yl + 1.4 * eh, p0.y));
   float closed = clamp(uLid.z + max(-uLid.x, 0.0) * 0.5, 0.0, 1.0);
-  disp.y += (yl - p0.y) * closed * 0.93 * wx * wy;
-  disp.y -= max(uLid.x, 0.0) * (1.0 - uLid.z) * 0.85 * eh * g((p0 - (E + vec2(0.0, -2.2 * eh))) / vec2(1.4 * ew, 1.3 * eh));
-  // pálpebra inferior sobe
-  disp.y -= uLid.y * 0.75 * eh * g((p0 - (E + vec2(0.0, 1.5 * eh))) / vec2(1.3 * ew, 1.1 * eh));
+  disp.y += (yl - p0.y) * closed * 0.95 * wx * wy;
+  disp.y -= max(uLid.x, 0.0) * (1.0 - uLid.z) * 0.85 * eh * g((p0 - (E + vec2(0.0, -1.8 * eh))) / vec2(ew, 1.3 * eh));
+  disp.y -= uLid.y * 0.75 * eh * g((p0 - (E + vec2(0.0, 1.5 * eh))) / vec2(ew, 1.1 * eh));
 
-  // sobrancelha, com pontas interna e externa independentes
-  float wb = g((p0 - (E + vec2(0.0, -0.32 * uD))) / vec2(0.46 * uD, 0.15 * uD));
-  float t = clamp(-(p0.x - E.x) * side / (0.36 * uD), -1.0, 1.0); // +1 = ponta interna
-  float inner = smoothstep(-0.4, 1.0, t);
-  float outer = smoothstep(-0.4, 1.0, -t);
+  // sobrancelha: segue a linha detectada entre as duas pontas
+  float t = clamp((p0.x - brow.z) / (brow.x - brow.z), 0.0, 1.0); // 1 = interna
+  float len = max(abs(brow.x - brow.z), 0.1 * uD);
+  float wb = exp(-pow((p0.y - mix(brow.w, brow.y, t)) / (0.14 * uD), 2.0))
+           * exp(-pow((p0.x - 0.5 * (brow.x + brow.z)) / (0.68 * len), 4.0));
+  float inner = smoothstep(0.2, 1.0, t);
+  float outer = 1.0 - smoothstep(0.0, 0.8, t);
   disp.y -= (uBrow.x * inner * 0.13 + uBrow.y * (0.04 + outer * 0.08) - uBrow.z * (0.05 + inner * 0.07)) * uD * wb;
   disp.x -= side * uBrow.w * 0.055 * uD * inner * wb;
   return disp;
@@ -54,11 +57,11 @@ void main() {
   vec2 M = 0.5 * (uMouthL + uMouthR);
   float dx = p0.x - M.x;
 
-  p += eyes(p0, uEyeL, -1.0) + eyes(p0, uEyeR, 1.0);
+  p += eyes(p0, uEye0, uBrowP0, -1.0) + eyes(p0, uEye1, uBrowP1, 1.0);
 
   // bochechas empurram a pele sob os olhos
-  p.y -= uLid.w * 0.065 * uD * (g((p0 - (uEyeL + vec2(-0.08 * uD, 0.62 * uD))) / vec2(0.34 * uD, 0.3 * uD))
-                              + g((p0 - (uEyeR + vec2(0.08 * uD, 0.62 * uD))) / vec2(0.34 * uD, 0.3 * uD)));
+  p.y -= uLid.w * 0.065 * uD * (g((p0 - (uEye0.xy + vec2(-0.08 * uD, 0.62 * uD))) / vec2(0.34 * uD, 0.3 * uD))
+                              + g((p0 - (uEye1.xy + vec2(0.08 * uD, 0.62 * uD))) / vec2(0.34 * uD, 0.3 * uD)));
   p.y -= uMouthB.z * 0.07 * uD * g((p0 - uNose) / vec2(0.26 * uD, 0.2 * uD));
 
   float wL = g((p0 - uMouthL) / (0.4 * uMw));
@@ -68,25 +71,28 @@ void main() {
   p.y += uMouthA.z * 0.17 * uMw * (wL + wR);
   p.y -= uMouthA.z * 0.07 * uMw * g((p0 - M - vec2(0.0, 0.6 * uMw)) / vec2(0.5 * uMw, 0.35 * uMw));
 
+  p.x += (wR - wL) * uStretch * 0.14 * uMw;
+  p.y += (wR + wL) * uStretch * 0.05 * uMw;
+
   float lips = g((p0 - M) / vec2(0.62 * uMw, 0.22 * uMw));
-  p.y += (M.y - p0.y) * uMouthA.w * 0.42 * lips;
+  p.y += (uSeam - p0.y) * uMouthA.w * 0.42 * lips;
   p.x -= dx * uMouthB.y * 0.25 * g((p0 - M) / vec2(0.7 * uMw, 0.4 * uMw));
 
   // queixo desce quando os lábios se separam
   float G = uMouthB.x * 0.3 * uMw;
   float jaw = exp(-pow(dx / (0.75 * uMw + 0.22 * uD), 2.0));
-  float up = smoothstep(M.y - 0.10 * uMw, M.y + 0.10 * uMw, p0.y);
-  float down = 1.0 - smoothstep(M.y + 0.10 * uMw, M.y + 0.9 * uMw + 0.55 * uD, p0.y);
+  float up = smoothstep(uSeam - 0.04 * uMw, uSeam + 0.04 * uMw, p0.y);
+  float down = 1.0 - smoothstep(uSeam + 0.10 * uMw, uChinY + 0.35 * uD, p0.y);
   p.y += G * up * down * jaw;
 
   vP = p; vP0 = p0; vUV = aUV;
 
   // ombros respiram e quase não acompanham a cabeça
-  float body = smoothstep(M.y + 0.9 * uD, M.y + 2.5 * uD, p0.y);
+  float body = smoothstep(uChinY + 0.25 * uD, uChinY + 1.8 * uD, p0.y);
   p.y -= uBreath * 0.02 * uD * body;
 
-  vec2 mid = 0.5 * (uEyeL + uEyeR);
-  vec2 C = vec2(mid.x, 0.5 * (mid.y + M.y));
+  vec2 mid = 0.5 * (uEye0.xy + uEye1.xy);
+  vec2 C = vec2(uCenterX, 0.5 * (mid.y + M.y)); // eixo segue a orientação da foto
   vec2 q = (p0 - C) / vec2(1.65 * uD, 2.2 * uD);
   float z = sqrt(max(0.0, 1.0 - dot(q, q))) * 0.72 * uD
           + 0.22 * uD * g((p0 - C) / vec2(0.72 * uD, 0.92 * uD))
@@ -96,7 +102,7 @@ void main() {
   v = vec3(cy * v.x + sy * v.z, v.y, -sy * v.x + cy * v.z);
   v = vec3(v.x, cp * v.y - sp * v.z, sp * v.y + cp * v.z);
   vec2 turned = v.xy + C;
-  vec2 pivot = vec2(mid.x, M.y + 1.3 * uD);
+  vec2 pivot = vec2(uCenterX, uChinY + 0.6 * uD);
   vec2 r = turned - pivot;
   float c = cos(uHead.z), s = sin(uHead.z);
   turned = pivot + vec2(c * r.x - s * r.y, s * r.x + c * r.y);
@@ -115,8 +121,9 @@ precision highp float;
 precision mediump float;
 #endif
 uniform sampler2D uTex;
-uniform float uAspect, uD, uMw, uEyeScale;
-uniform vec2 uEyeL, uEyeR, uMouthL, uMouthR, uNose, uGaze;
+uniform float uAspect, uD, uMw, uSeam;
+uniform vec2 uMouthL, uMouthR, uNose, uGaze;
+uniform vec4 uEye0, uEye1, uIris0, uIris1; // íris: centro.xy, raio
 uniform vec4 uBrow, uLid, uMouthA, uMouthB;
 varying vec2 vUV, vP0, vP;
 
@@ -125,22 +132,22 @@ float seg(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a, ba = b - a;
   return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
 }
-float iris(vec2 E) {
-  vec2 q = (vP0 - E) / (vec2(0.21, 0.07) * uD * uEyeScale);
-  return 1.0 - smoothstep(0.45, 1.0, length(q));
+// Só a íris se move, e apenas dentro da abertura do olho.
+float iris(vec4 i, vec4 e) {
+  float disc = 1.0 - smoothstep(0.9, 1.5, length(vP0 - i.xy) / i.z);
+  float open = 1.0 - smoothstep(0.75, 1.15, length((vP0 - e.xy) / vec2(e.z, max(e.w, 0.04 * uD) * 1.15)));
+  return disc * open;
 }
 
 void main() {
-  // olhar: desloca só o miolo do olho, pálpebras e cílios ficam parados
-  float eye = max(iris(uEyeL), iris(uEyeR));
-  vec2 shift = uGaze * vec2(0.055, 0.022) * uD * eye;
+  vec2 shift = uGaze * vec2(0.3 * uEye0.z, 0.4 * uEye0.w) * max(iris(uIris0, uEye0), iris(uIris1, uEye1));
   vec4 tex = texture2D(uTex, vUV - vec2(shift.x, shift.y / uAspect));
   vec3 rgb = tex.rgb;
   float a = tex.a;
 
   if (uMouthB.w > 0.01) {
     vec2 bl = vec2(0.27, 0.15) * uD;
-    float b = g((vP0 - (uEyeL + vec2(0.0, 0.64 * uD))) / bl) + g((vP0 - (uEyeR + vec2(0.0, 0.64 * uD))) / bl);
+    float b = g((vP0 - (uEye0.xy + vec2(0.0, 0.64 * uD))) / bl) + g((vP0 - (uEye1.xy + vec2(0.0, 0.64 * uD))) / bl);
     rgb = mix(rgb, vec3(0.9, 0.3, 0.38) * a, clamp(b * uMouthB.w * 0.3, 0.0, 0.4));
   }
 
@@ -150,7 +157,7 @@ void main() {
   float fold = g(vec2(seg(vP0, uNose + vec2(-0.25 * uD, 0.02 * uD), uMouthL + vec2(-0.13 * uMw, -0.04 * uMw)) / thin, 0.0))
              + g(vec2(seg(vP0, uNose + vec2(0.25 * uD, 0.02 * uD), uMouthR + vec2(0.13 * uMw, -0.04 * uMw)) / thin, 0.0));
   float shade = fold * (uLid.w * 0.55 + (uMouthA.x + uMouthA.y) * 0.2 + uMouthB.z * 0.4) * 0.11;
-  vec2 mid = 0.5 * (uEyeL + uEyeR);
+  vec2 mid = 0.5 * (uEye0.xy + uEye1.xy);
   float by = mid.y - 0.34 * uD;
   float knit = g(vec2(seg(vP0, vec2(mid.x - 0.06 * uD, by - 0.07 * uD), vec2(mid.x - 0.045 * uD, by + 0.07 * uD)) / (0.6 * thin), 0.0))
              + g(vec2(seg(vP0, vec2(mid.x + 0.06 * uD, by - 0.07 * uD), vec2(mid.x + 0.045 * uD, by + 0.07 * uD)) / (0.6 * thin), 0.0));
@@ -161,7 +168,7 @@ void main() {
 
   float G = uMouthB.x * 0.3 * uMw;
   float ax = 0.42 * uMw * (1.0 - 0.3 * uMouthB.y);
-  vec2 d = vP - vec2(M.x, M.y + 0.5 * G);
+  vec2 d = vP - vec2(M.x, uSeam + 0.5 * G);
   float q = pow(d.x / ax, 2.0);
   if (q < 1.0 && G > 0.04 * uMw) {
     float edge = abs(d.y) - 0.5 * G * sqrt(1.0 - q);
@@ -174,14 +181,8 @@ void main() {
 }
 `;
 
-const UNIFORMS = ["uAspect", "uFit", "uEyeL", "uEyeR", "uMouthL", "uMouthR", "uNose", "uD", "uMw", "uEyeScale",
-  "uBreath", "uBrow", "uLid", "uMouthA", "uMouthB", "uHead", "uGaze", "uTex"];
-
-// Velocidade de cada canal: olhos rápidos, boca média, cabeça e rubor lentos.
-const RATES = { gazeX: 18, gazeY: 18, lidWide: 12, squint: 9, browInner: 8, browOuter: 9, browDown: 8, browKnit: 7,
-  blush: 1.6, headYaw: 3, headPitch: 3.2, headRoll: 2.6, lean: 2.2 };
-
-const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+const UNIFORMS = ["uAspect", "uFit", "uEye0", "uEye1", "uIris0", "uIris1", "uBrowP0", "uBrowP1", "uMouthL", "uMouthR", "uSeam",
+  "uNose", "uCenterX", "uChinY", "uD", "uMw", "uStretch", "uBreath", "uBrow", "uLid", "uMouthA", "uMouthB", "uHead", "uGaze", "uTex"];
 
 function createProgram(gl) {
   const program = gl.createProgram();
@@ -214,10 +215,10 @@ function createMesh() {
   return { vertices, indices };
 }
 
-export default function DigitalHumanAvatar({ src, face, director, talkMode = "off", label = "", onUnsupported }) {
+export default function DigitalHumanAvatar({ src, rig, director, talkMode = "off", label = "", onUnsupported }) {
   const canvasRef = useRef(null);
   const live = useRef({});
-  live.current = { face, director, talkMode, onUnsupported };
+  live.current = { rig, director, talkMode, onUnsupported };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -273,36 +274,30 @@ export default function DigitalHumanAvatar({ src, face, director, talkMode = "of
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.clearColor(0, 0, 0, 0);
 
-      const state = Object.fromEntries(CHANNELS.map((channel) => [channel, 0]));
-      const blinker = createBlinker();
       const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? .25 : 1;
-      let last = performance.now();
-      let jawVoice = 0;
+      const animator = createFaceAnimator({ calm });
+      let previous = 0;
 
       const frame = (now) => {
         if (disposed) return;
         try {
           raf = requestAnimationFrame(frame);
-          const dt = Math.min(.05, (now - last) / 1000);
-          last = now;
-          const t = now / 1000;
+          if (now - previous < 30) return; // ~30 quadros/s poupam a GPU integrada
+          previous = now;
           const current = live.current;
-          const sample = current.director.sample(now);
-          for (const channel of CHANNELS) {
-            state[channel] = damp(state[channel], sample.channels[channel], RATES[channel] || 7.5, dt);
-          }
-          // Só há boca em movimento quando o personagem já usa a voz existente.
-          jawVoice = damp(jawVoice, current.talkMode === "audio" ? getVoiceMetrics().level * .8 : 0, 20, dt);
-
-          const rig = normalizeFace(current.face);
+          const face = current.rig;
+          const f = animator.update(current.director, now, current.talkMode === "audio" ? getVoiceMetrics().level : 0);
+          const c = f.channels;
           const point = (q) => [q.x, q.y * aspect];
-          const eL = point(rig.eyeL), eR = point(rig.eyeR), mL = point(rig.mouthL), mR = point(rig.mouthR);
-          const d = Math.max(.03, Math.hypot(eR[0] - eL[0], eR[1] - eL[1]));
+          const eye = (e) => [e.x, e.y * aspect, e.hw, e.hh * aspect];
+          const [e0, e1] = face.eyes;
+          const mL = point(face.mouth.left), mR = point(face.mouth.right);
+          const d = Math.max(.03, Math.hypot(e1.x - e0.x, (e1.y - e0.y) * aspect));
           const mw = Math.max(.02, Math.hypot(mR[0] - mL[0], mR[1] - mL[1]));
-          const midY = (eL[1] + eR[1]) / 2;
-          const nose = [(eL[0] + eR[0]) / 2, midY + .6 * ((mL[1] + mR[1]) / 2 - midY)];
-          const k = rig.intensity / .8;
-          const hm = rig.headMotion * calm;
+          const k = face.intensity / .8;
+          const hm = face.headMotion;
+          const smile = 1 - Math.min(.6, face.rest.smile); // foto já sorrindo: soma menos
+          const jaw = 1 - Math.min(.8, face.rest.jaw * 2);
 
           const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
           const width = Math.round(canvas.clientWidth * ratio), height = Math.round(canvas.clientHeight * ratio);
@@ -315,28 +310,33 @@ export default function DigitalHumanAvatar({ src, face, director, talkMode = "of
           gl.clear(gl.COLOR_BUFFER_BIT);
           gl.uniform1f(loc.uAspect, aspect);
           gl.uniform2f(loc.uFit, fit[0] * .95, fit[1] * .95);
-          gl.uniform2fv(loc.uEyeL, eL);
-          gl.uniform2fv(loc.uEyeR, eR);
+          gl.uniform4fv(loc.uEye0, eye(e0));
+          gl.uniform4fv(loc.uEye1, eye(e1));
+          gl.uniform4f(loc.uIris0, e0.irisX, e0.irisY * aspect, e0.irisR, 0);
+          gl.uniform4f(loc.uIris1, e1.irisX, e1.irisY * aspect, e1.irisR, 0);
+          [loc.uBrowP0, loc.uBrowP1].forEach((uniform, i) => {
+            const { inner, outer } = face.brows[i];
+            gl.uniform4f(uniform, inner.x, inner.y * aspect, outer.x, outer.y * aspect);
+          });
           gl.uniform2fv(loc.uMouthL, mL);
           gl.uniform2fv(loc.uMouthR, mR);
-          gl.uniform2fv(loc.uNose, nose);
+          gl.uniform1f(loc.uSeam, face.mouth.seam * aspect);
+          gl.uniform2fv(loc.uNose, point(face.nose));
+          gl.uniform1f(loc.uCenterX, ((e0.x + e1.x) / 2 + face.nose.x) / 2);
+          gl.uniform1f(loc.uChinY, face.chin.y * aspect);
           gl.uniform1f(loc.uD, d);
           gl.uniform1f(loc.uMw, mw);
-          gl.uniform1f(loc.uEyeScale, rig.eyeScale);
-          gl.uniform1f(loc.uBreath, Math.sin(t * 1.45) * calm);
-          gl.uniform4f(loc.uBrow, state.browInner * k, state.browOuter * k, state.browDown * k, state.browKnit * k);
-          gl.uniform4f(loc.uLid, state.lidWide * k, state.squint * k, blinker.update(now), state.cheek * k);
-          gl.uniform4f(loc.uMouthA, state.smileL * k, state.smileR * k, state.frown * k, state.lipPress * k);
-          gl.uniform4f(loc.uMouthB, Math.min(1, state.lipsPart * k + jawVoice), state.pucker * k, state.noseWrinkle * k, state.blush * k);
-          gl.uniform4f(loc.uHead,
-            (state.headYaw + (.022 * Math.sin(t * .31) + .012 * Math.sin(t * .77 + 1))) * hm,
-            (state.headPitch + .012 * Math.sin(t * .43 + .5) + .004 * Math.sin(t * 1.45)) * hm,
-            (state.headRoll + .009 * Math.sin(t * .7) + .004 * Math.sin(t * 1.9 + 1.3)) * hm,
-            state.lean * hm);
-          gl.uniform2f(loc.uGaze, state.gazeX, state.gazeY);
+          gl.uniform1f(loc.uStretch, c.stretch * k);
+          gl.uniform1f(loc.uBreath, f.breath);
+          gl.uniform4f(loc.uBrow, c.browInner * k, c.browOuter * k, c.browDown * k, c.browKnit * k);
+          gl.uniform4f(loc.uLid, c.lidWide * k, c.squint * k, f.blink, c.cheek * k);
+          gl.uniform4f(loc.uMouthA, c.smileL * k * smile, c.smileR * k * smile, c.frown * k, c.lipPress * k);
+          gl.uniform4f(loc.uMouthB, Math.min(1, c.lipsPart * k * jaw), c.pucker * k, c.noseWrinkle * k, c.blush * k);
+          gl.uniform4f(loc.uHead, f.head.yaw * hm, f.head.pitch * hm, f.head.roll * hm, f.head.lean * hm);
+          gl.uniform2f(loc.uGaze, c.gazeX, c.gazeY);
           gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
-          if (canvas.dataset.state !== sample.state) canvas.dataset.state = sample.state;
-          if (canvas.dataset.expression !== sample.expression) canvas.dataset.expression = sample.expression;
+          if (canvas.dataset.state !== f.state) canvas.dataset.state = f.state;
+          if (canvas.dataset.expression !== f.expression) canvas.dataset.expression = f.expression;
         } catch (error) {
           fail(error);
         }
