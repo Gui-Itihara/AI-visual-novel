@@ -27,3 +27,20 @@ A licença do Character Kit não foi verificada.
 ## Falta
 IK de mãos no mapa (não há alvos de interação), piso com altura (o mapa é plano), morphs,
 roupas, cabelos e animações novas.
+
+## Etapa 2: rosto e anatomia
+- `src/lib/faceShape.js`: controles por região sobre os morphs do Ara e formatos base próprios.
+  A receita guarda `ara.shape` (formato e intensidade por região, e os ajustes explícitos).
+  Sem `shape`, a receita antiga gera a mesma entrada de antes.
+- `src/lib/araLook.js`: rugosidade de pele e olhos, só no estúdio e no mapa.
+
+### Fontes e licenças
+| Fonte | Uso | Licença |
+| --- | --- | --- |
+| Morphs, malhas e texturas do pacote `ara3d-data` (MakeHuman) | já usados pelo Ara | CC0 1.0 (`assets/LICENSE.txt` do pacote) |
+| Animações do `ara3d-data` (CMU) | já usadas pelo Ara | uso livre; não revender os dados em si |
+| [Character Kit](https://sbox.game/vendetta/characterkit) (Vendetta) | só a ideia de formato base por região | nenhuma licença encontrada; nenhum código ou asset copiado |
+| Modelos e roupas Human/Citizen (Facepunch) | não usados | precisam ser substituídos em jogos standalone ([doc oficial](https://sbox.game/dev/doc/exporting/)) |
+
+O repositório `github.com/Vendetta-Team/Character-Kit` não estava acessível (pediu autenticação).
+Foram lidos apenas a página do pacote e trechos indexados do código no sbox.game.

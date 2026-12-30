@@ -16,6 +16,7 @@ import { createAvatarLocomotion } from "@/lib/avatarLocomotion";
 import { applyCustomization, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization } from "@/lib/avatarCustomization";
 import { createCachedAvatarInstance } from "@/lib/avatarModelCache";
 import { createAraRig } from "@/lib/araRig";
+import { finishAraLook } from "@/lib/araLook";
 import { createRigScheduler } from "@/lib/araRigScheduler";
 import { createNavigation } from "@/lib/npcSimulation/navigation";
 import { setPath, stepAgent, turnToward } from "@/lib/npcSimulation/steering";
@@ -837,6 +838,7 @@ export default function Mapa() {
             cachedInstance=await createCachedAvatarInstance(customModelId, appearance, character.name);
             if(disposed){cachedInstance.release();return;}
             const instance=cachedInstance;
+            finishAraLook(instance.scene);
             person.rig=createAraRig(instance.scene);
             const rig=person.rig;
             cachedAvatarReleases.push(()=>{rig?.dispose();instance.release();});
@@ -910,7 +912,7 @@ export default function Mapa() {
             const appearance = loadPlayerCustomization();
             if (variant === "ara3d-male" || variant === "ara3d-female") {
               const generated = await generateAra3DAvatar({ ...appearance, modelId: variant }, "Meu avatar");
-              const model = generated.scene;
+              const model = finishAraLook(generated.scene);
               if (disposed) { generated.dispose();return null; }
               model.traverse((object) => { object.frustumCulled = false; });model.updateMatrixWorld(true);
               const bounds = new THREE.Box3().setFromObject(model),height = bounds.getSize(new THREE.Vector3()).y || 1.78,scale = 1.78 / height * appearance.scale;

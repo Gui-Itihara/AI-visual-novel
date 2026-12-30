@@ -11,7 +11,10 @@ import {
 } from "@/lib/avatarCustomization";
 import CharacterAIPanel from "@/components/CharacterAIPanel";
 import MotionTestPanel from "@/components/MotionTestPanel";
+import ShapeEditor from "@/components/ShapeEditor";
+import { composeModifiers, setRegionShape } from "@/lib/faceShape";
 import { createAraRig } from "@/lib/araRig";
+import { finishAraLook } from "@/lib/araLook";
 import { mergeFace } from "@/lib/characterIntelligence";
 
 const CATEGORIES = [
@@ -23,15 +26,6 @@ const CATEGORIES = [
   { id: "accessories", label: "Acessórios" },
 ];
 const COLOR_MAP = Object.fromEntries(APPEARANCE_COLORS.map((item) => [item.id, item]));
-const ARA_FACE_CONTROLS = [
-  ["head/head-scale-horiz", "Largura do rosto"], ["head/head-scale-vert", "Altura do rosto"],
-  ["chin/chin-width", "Largura do queixo"], ["chin/chin-prominent", "Projeção do queixo"],
-  ["cheek/cheek-bones", "Maçãs do rosto"], ["forehead/forehead-scale-vert", "Altura da testa"],
-  ["eyes/eye-scale", "Tamanho dos olhos"], ["eyes/eye-trans", "Distância dos olhos"],
-  ["nose/nose-width1", "Largura do nariz"], ["nose/nose-scale-vert", "Comprimento do nariz"],
-  ["mouth/mouth-scale-horiz", "Largura da boca"], ["mouth/mouth-upperlip-volume", "Volume dos lábios"],
-  ["ears/ear-scale", "Tamanho das orelhas"],
-];
 const ARA_TOPS = ["none", "tank_top", "singlet", "fatigue_shirt", "uniform_shirt", "techwear_jacket", "tunic", "oversized_tee", "silk_blouse", "camp_shirt", "tropical_short_shirt", "scrub_top", "suit_shirt_tie"];
 const ARA_JACKETS = ["none", "racing_jacket", "biker_vest", "suit_jacket", "overcoat"];
 const ARA_BOTTOMS = ["none", "cargo_shorts", "resort_shorts", "fatigue_pants", "cargo_pants", "trousers", "baggy_jeans", "suit_trousers", "pencil_skirt_midi"];
@@ -76,6 +70,7 @@ export default function AvatarCustomization() {
   const araAvatarRef = useRef(null);
   const mixerRef = useRef(null);
   const rigRef = useRef(null);
+  const framedRef = useRef("");
   const actionRef = useRef(null);
   const propsRef = useRef(null);
   const [motion, setMotion] = useState({ clip: "idle", helpers: true, terrain: false, hand: false });
@@ -256,7 +251,7 @@ export default function AvatarCustomization() {
       if (araModel) {
         generated = await generateAra3DAvatar(draft, draftName);
         generatedForCleanup = generated;
-        source = generated.scene;
+        source = finishAraLook(generated.scene);
         animations = generated.animations;
       } else if (modelId === "vrm") {
         const fileId = selectedCharacter?.map_vrm_id || selectedCharacter?.vrm_id;
@@ -311,12 +306,16 @@ export default function AvatarCustomization() {
       araAvatarRef.current = generated;
       rigRef.current = generated ? createAraRig(model) : null;
       baseGroundRef.current = root.userData.groundOffset;
+      root.updateMatrixWorld(true);
       const rootBounds = new THREE.Box3().setFromObject(root);
       const rootCenter = rootBounds.getCenter(new THREE.Vector3());
       const rootHeight = rootBounds.getSize(new THREE.Vector3()).y;
       const controls = controlsRef.current;
       const camera = cameraRef.current;
-      if (controls && camera) {
+      // Regenerar o mesmo personagem (um ajuste de rosto, por exemplo) mantém a câmera onde está.
+      const framing = `${selectedKey}:${modelId}`;
+      if (controls && camera && framedRef.current !== framing) {
+        framedRef.current = framing;
         controls.target.set(rootCenter.x, rootBounds.min.y + rootHeight * 0.38, rootCenter.z);
         camera.position.set(rootCenter.x, rootBounds.min.y + rootHeight * 0.43, rootCenter.z + rootHeight * 2.25);
         controls.update();
@@ -376,6 +375,11 @@ export default function AvatarCustomization() {
   const updateAraParam = (key, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, params: { ...current.ara?.params, [key]: key === "accessories" ? (value === "none" ? [] : [value]) : value } } }));
   const baseModifiers = face?.key === `${modelId}:${draft.ara?.faceSeed}` ? face.modifiers : null;
   const updateAraModifier = (key, value) => setDraft((current) => ({ ...current, ara: mergeFace({ ...current.ara, params: { ...current.ara?.params } }, { [key]: Number(value) }, baseModifiers) }));
+  const updateAraShape = (region, preset, amount) => setDraft((current) => {
+    const modifiers = current.ara?.params?.modifiers || baseModifiers;
+    if (!modifiers) return current;
+    return { ...current, ara: { ...current.ara, shape: setRegionShape(current.ara.shape, region, preset, amount), params: { ...current.ara.params, modifiers } } };
+  });
   const updateMorph = (id, value) => setDraft((current) => ({ ...current, morphs: { ...current.morphs, [id]: Number(value) } }));
   const updateAraColor = (slot, value) => setDraft((current) => ({ ...current, ara: { ...current.ara, colors: { ...current.ara?.colors, [slot]: value } } }));
   const setPlayerModel = (nextModelId) => {
@@ -492,10 +496,12 @@ export default function AvatarCustomization() {
       return options.length ? <div className="space-y-4"><h4 className="text-[10px] uppercase tracking-wider text-white/40">{heading}</h4>{options.map((item) => <label key={item.id} className="block text-sm text-white/75"><span className="mb-2 flex justify-between"><span>{item.label}</span><span className="text-white/40">{Math.round((draft.morphs[item.id] || 0) * 100)}%</span></span><input aria-label={item.label} type="range" min="0" max="1" step="0.01" value={draft.morphs[item.id] || 0} onChange={(event) => updateMorph(item.id, event.target.value)} className="w-full accent-fuchsia-300" /></label>)}</div> : null;
     };
     if (isAra) {
-      if (category === "face") return <div className="space-y-4"><p className="text-xs leading-5 text-white/45">Ajustes estruturais Ara; cada alteração regenera a geometria a partir da receita.</p>{ARA_FACE_CONTROLS.map(([id, label]) => araSlider(label, araParams.modifiers?.[id] ?? 0, (value) => updateAraModifier(id, value), -1, 1))}{araSelect("Sobrancelhas", "eyebrows", ARA_BROWS)}</div>;
+      const shownModifiers = araParams.modifiers || baseModifiers;
+      const shapeEditor = (body) => <ShapeEditor body={body} values={shownModifiers && composeModifiers(shownModifiers, draft.ara?.shape)} shape={draft.ara?.shape} onControl={updateAraModifier} onShape={updateAraShape} />;
+      if (category === "face") return <div className="space-y-4">{shapeEditor(false)}{araSelect("Sobrancelhas", "eyebrows", ARA_BROWS)}</div>;
       if (category === "skin") return <div className="space-y-3">{araSelect("Olhos", "eyes", ARA_EYES)}{araSelect("Textura de pele", "skin", ["auto", "young_african_female", "young_african_male", "young_asian_female", "young_asian_male", "young_caucasian_female", "young_caucasian_male", "middleage_african_female", "middleage_african_male", "middleage_asian_female", "middleage_asian_male", "middleage_caucasian_female", "middleage_caucasian_male"])}{araColor("Tom da pele", araParams.skinTint === "#ffffff" ? "#c99473" : araParams.skinTint, (value) => updateAraParam("skinTint", value))}</div>;
       if (category === "hair") return <div className="space-y-3">{araSelect("Penteado 3D", "hair", ARA_HAIR)}{araSelect("Barba / bigode", "facialHair", ARA_BEARDS)}{araColor("Cor do cabelo", araParams.hairTint, (value) => { updateAraParam("hairTint", value); updateAraParam("hairColor", value); })}{araColor("Cor da barba", araParams.beardColor, (value) => updateAraParam("beardColor", value))}</div>;
-      if (category === "body") return <div className="space-y-4"><p className="text-xs leading-5 text-white/45">Proporções reconstruídas pelo gerador Ara, sem escalonar os eixos do modelo.</p>{araSlider("Altura", araParams.height ?? 0.5, (value) => updateAraParam("height", Number(value)))}{araSlider("Musculatura", araParams.muscle ?? 0.5, (value) => updateAraParam("muscle", Number(value)))}{araSlider("Massa corporal", araParams.weight ?? 0.5, (value) => updateAraParam("weight", Number(value)))}{araSlider("Proporções", araParams.proportions ?? 0.5, (value) => updateAraParam("proportions", Number(value)))}{araSlider("Largura do tronco", araParams.modifiers?.["torso/torso-scale-horiz"] ?? 0, (value) => updateAraModifier("torso/torso-scale-horiz", value), -1, 1)}{araSlider("Volume do peitoral", araParams.modifiers?.["torso/torso-muscle-pectoral"] ?? 0, (value) => updateAraModifier("torso/torso-muscle-pectoral", value), -1, 1)}{araSlider("Largura dos ombros", araParams.modifiers?.["armslegs/upperarm-shoulder-muscle"] ?? 0, (value) => updateAraModifier("armslegs/upperarm-shoulder-muscle", value), -1, 1)}</div>;
+      if (category === "body") return <div className="space-y-4"><p className="text-xs leading-5 text-white/45">Proporções reconstruídas pelo gerador Ara, sem escalonar os eixos do modelo.</p>{araSlider("Altura", araParams.height ?? 0.5, (value) => updateAraParam("height", Number(value)))}{araSlider("Musculatura", araParams.muscle ?? 0.5, (value) => updateAraParam("muscle", Number(value)))}{araSlider("Massa corporal", araParams.weight ?? 0.5, (value) => updateAraParam("weight", Number(value)))}{araSlider("Proporções", araParams.proportions ?? 0.5, (value) => updateAraParam("proportions", Number(value)))}{araSlider("Largura do tronco", araParams.modifiers?.["torso/torso-scale-horiz"] ?? 0, (value) => updateAraModifier("torso/torso-scale-horiz", value), -1, 1)}{araSlider("Volume do peitoral", araParams.modifiers?.["torso/torso-muscle-pectoral"] ?? 0, (value) => updateAraModifier("torso/torso-muscle-pectoral", value), -1, 1)}{araSlider("Largura dos ombros", araParams.modifiers?.["armslegs/upperarm-shoulder-muscle"] ?? 0, (value) => updateAraModifier("armslegs/upperarm-shoulder-muscle", value), -1, 1)}{shapeEditor(true)}</div>;
       if (category === "clothing") return <div className="space-y-3">{araSelect("Parte superior", "top", ARA_TOPS)}{araSelect("Jaqueta / casaco", "jacket", ARA_JACKETS)}{araSelect("Calças / saia / shorts", "bottom", ARA_BOTTOMS)}{araSelect("Calçados", "shoes", ARA_SHOES)}{["top", "jacket", "bottom", "shoes"].map((slot) => araColor(`Cor ${slot}`, draft.ara?.colors?.[slot], (value) => updateAraColor(slot, value)))}</div>;
       return <div className="space-y-3">{araSelect("Brincos", "earrings", ["none", "studs", "pearl_drops", "small_hoops", "big_hoops"])}<p className="text-xs leading-5 text-white/45">Brincos são uma peça selecionável da receita.</p></div>;
     }
