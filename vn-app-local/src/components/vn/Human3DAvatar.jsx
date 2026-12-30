@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { createFaceAnimator } from "@/lib/digitalHuman/animator";
 import { toBlendshapes } from "@/lib/digitalHuman/blendshapes";
 import { getVoiceMetrics } from "@/lib/speech";
+import { createFrameGate, visualPaused } from "@/lib/digitalHuman/scheduler";
 
 // Cabeça 3D (GLB com morph targets de nomes ARKit). Mesma entrada do 2.5D:
 // diretor + animador. Olhos separados e ossos são usados quando existirem.
@@ -46,22 +47,27 @@ export default function Human3DAvatar({ url, director, talkMode = "off", label =
       scene.add(head);
       const animator = createFaceAnimator();
       const bone = model.getObjectByName("Head");
+      const gate = createFrameGate();
       let previous = 0;
+      let lastFrame = null;
       const frame = (now) => {
         raf = requestAnimationFrame(frame);
-        if (now - previous < 30) return;
+        if (now - previous < gate.interval(lastFrame)) return;
         previous = now;
         const current = live.current;
         const f = animator.update(current.director, now, current.talkMode === "audio" ? getVoiceMetrics().level : 0);
+        lastFrame = f;
+        host.dataset.state = f.state;
+        host.dataset.expression = f.expression;
+        const width = host.clientWidth, height = host.clientHeight;
+        if (!width || !height || !gate.shouldDraw(f, now, `${width}x${height}`)) return;
         const weights = toBlendshapes(f);
         for (const mesh of meshes) {
           for (const [name, index] of Object.entries(mesh.morphTargetDictionary)) mesh.morphTargetInfluences[index] = weights[name] || 0;
         }
         const target = bone || head;
-        target.rotation.set(f.head.pitch, f.head.yaw, -f.head.roll);
+        target.rotation.set(f.head.pitch * 1.4, f.head.yaw * 1.4, -f.head.roll * 1.4);
         for (const eye of eyes) eye.rotation.set(f.channels.gazeY * .18, f.channels.gazeX * .25, 0);
-        const width = host.clientWidth, height = host.clientHeight;
-        if (!width || !height) return;
         renderer.setSize(width, height, false);
         camera.aspect = width / height;
         const fit = Math.max(size.y, size.x / camera.aspect) * 1.1;
@@ -71,8 +77,7 @@ export default function Human3DAvatar({ url, director, talkMode = "off", label =
         camera.far = camera.position.z * 4;
         camera.updateProjectionMatrix();
         renderer.render(scene, camera);
-        host.dataset.state = f.state;
-        host.dataset.expression = f.expression;
+        if (visualPaused()) cancelAnimationFrame(raf);
       };
       raf = requestAnimationFrame(frame);
     }, undefined, fail);

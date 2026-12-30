@@ -1,123 +1,190 @@
-// Máquina de estados visuais. Recebe eventos da conversa e devolve, a cada
-// quadro, os canais faciais desejados. Não usa React, DOM nem LLM.
+// Máquina de estados visuais. Recebe acontecimentos da conversa e devolve, a
+// cada quadro, os canais faciais desejados. Não usa React, DOM nem LLM.
 import { blendChannels, expressionChannels, personaStyle } from "./expressions.js";
 import { moodExpression, personaTraits } from "./appraisal.js";
+import { createReaction, eventFor, sampleReaction } from "./reactions.js";
+import { createIdleGestures } from "./idle.js";
 
 export const STATES = ["repouso", "recebendo", "lendo", "pensando", "reagindo", "respondendo", "retornando"];
 
-const REACT_MS = 2200;
-const RETURN_MS = 3200;
+const RETURN_MS = 4200;
+const MIN_REACTION_MS = 1800; // a tag do modelo não corta a reação inicial
+const AFTERGLOW = .55; // quanto da reação permanece enquanto a resposta não chega
 
 export function createDirector({ random = Math.random } = {}) {
   let phase = "repouso";
   let since = 0;
-  let reaction = null;
+  let reaction = null;   // sequência em andamento
+  let pending = null;    // reação da resposta que chegou durante a leitura
+  let residue = null;    // última camada mostrada, para ressaca emocional
   let appraisal = null;
+  let felt = null;       // emoção atual, já combinada com a resposta
   let mood = { expression: "neutro", intensity: 0 };
   let typing = false;
+  let readMs = 0;
   let holdMs = 0;
-  let saccade = { x: 0, y: 0 };
-  let nextSaccade = 0;
+  let previousIndex = -1;
+  let glance = null;
+  let nextGlance = 0;
   let style = {};
+  const idle = createIdleGestures(random);
+  const events = [];
 
+  const emit = (name, now) => { events.push({ name, at: now }); if (events.length > 30) events.shift(); };
   const go = (next, now) => { phase = next; since = now; };
+
+  function react(event, intensity, now) {
+    reaction = createReaction(event, intensity, { random, previousIndex });
+    previousIndex = reaction.index;
+    emit(event, now);
+    go("reagindo", now);
+  }
+
+  function think(now) {
+    go("pensando", now);
+    emit("thinking_started", now);
+    glance = null;
+    nextGlance = now + 1200 + random() * 1800;
+  }
 
   function advance(now) {
     const elapsed = now - since;
-    // Leitura mais longa para mensagens maiores; depois, pensamento.
-    if (phase === "lendo" && elapsed >= holdMs) go("pensando", now);
-    else if (phase === "reagindo" && elapsed >= REACT_MS) go("respondendo", now);
-    else if (phase === "respondendo" && holdMs > 0 && elapsed >= holdMs) go("retornando", now);
-    else if (phase === "retornando" && elapsed >= RETURN_MS) { reaction = null; go("repouso", now); }
+    // A reação à mensagem vem logo, sem esperar o modelo responder.
+    if (phase === "lendo" && elapsed >= readMs) {
+      if (pending) { felt = pending; pending = null; react(eventFor(appraisal), felt.intensity, now); }
+      else react(eventFor(appraisal), appraisal?.intensity ?? .5, now);
+    } else if (phase === "reagindo" && pending && elapsed >= MIN_REACTION_MS) {
+      felt = pending; pending = null; reaction = createFollowUp(felt); go("reagindo", now);
+    } else if (phase === "reagindo" && elapsed >= reaction.duration) {
+      if (holdMs > 0) go("respondendo", now);
+      else think(now);
+    } else if (phase === "respondendo" && elapsed >= holdMs) go("retornando", now);
+    else if (phase === "retornando" && elapsed >= RETURN_MS) {
+      reaction = null; felt = null; residue = null; idle.reset(now); go("repouso", now);
+    }
     if (phase === "repouso" && typing) go("recebendo", now);
     else if (phase === "recebendo" && !typing) go("repouso", now);
   }
 
+  /** A resposta pode mudar a emoção; se concordar, a reação segue sem reiniciar. */
+  function apply(next, now) {
+    if (!next) return;
+    if (phase === "lendo") { pending = next; return; }
+    const changed = next.expression !== (felt || appraisal)?.expression && next.expression !== "atento";
+    if (changed && phase === "reagindo" && reaction.event !== "reply_emotion" && now - since < MIN_REACTION_MS) {
+      pending = next;
+      return;
+    }
+    felt = next;
+    if (changed) {
+      reaction = createFollowUp(next);
+      go("reagindo", now);
+    }
+  }
+
+  function createFollowUp(next) {
+    const strength = Math.min(1, .5 + next.intensity * .55);
+    const layer = expressionChannels(next.expression, strength);
+    return {
+      event: "reply_emotion", index: -1, duration: 2600 + random() * 900,
+      beats: [{ at: 0, expression: next.expression, channels: layer },
+        { at: 1300 + random() * 600, expression: next.expression, channels: expressionChannels(next.expression, strength * .8) }],
+    };
+  }
+
   return {
+    events,
     setPersona(persona) { style = personaStyle(personaTraits(persona)); },
     setMood(emotions) { mood = moodExpression(emotions); },
     setTyping(value, now) {
       typing = Boolean(value);
-      // Começar a digitar encurta a expressão da resposta anterior.
-      if (typing && phase === "respondendo" && holdMs > 0) go("retornando", now);
+      if (typing && phase === "respondendo") go("retornando", now);
     },
     userMessage(next, text, now) {
       appraisal = next;
-      reaction = null;
-      typing = false;
-      holdMs = Math.min(1800, 650 + String(text || "").length * 14);
+      felt = null; pending = null; holdMs = 0; typing = false;
+      // `residue` é mantido: a nova reação parte do rosto anterior.
+      readMs = Math.min(750, 300 + String(text || "").length * 6);
+      emit("message_received", now);
       go("lendo", now);
     },
-    /** Primeira reação definida pela resposta. Chamadas repetidas são ignoradas. */
     reply(next, now) {
-      if (phase !== "lendo" && phase !== "pensando") return;
-      reaction = next;
-      holdMs = 0;
-      go("reagindo", now);
+      advance(now);
+      if (phase === "lendo" || phase === "pensando" || phase === "reagindo") apply(next, now);
     },
     replyComplete(next, text, now) {
-      if (phase === "lendo" || phase === "pensando") { reaction = next; go("reagindo", now); }
-      else reaction = next;
-      holdMs = Math.min(9000, 2000 + String(text || "").length * 40);
+      advance(now);
+      apply(next, now);
+      holdMs = Math.min(9000, 2500 + String(text || "").length * 40);
+      emit("response_completed", now);
+      if (phase === "pensando") go("respondendo", now);
     },
-    /** Análise semântica chega depois; só ajusta se a conversa não avançou. */
+    /** Análise semântica chega depois; só reforça ou preenche um rosto neutro. */
     refine(next, now) {
-      if (!next || (phase !== "reagindo" && phase !== "respondendo" && phase !== "retornando" && phase !== "repouso")) return;
-      // Não contradiz a reação já mostrada: só reforça ou preenche um rosto neutro.
-      if (reaction && reaction.expression !== "atento" && reaction.expression !== next.expression) return;
-      reaction = next;
-      holdMs = 3000;
-      go("respondendo", now);
+      if (!next || !["respondendo", "retornando", "repouso"].includes(phase)) return;
+      const current = felt || appraisal;
+      if (current && !["atento", "neutro"].includes(current.expression) && current.expression !== next.expression) return;
+      felt = next;
+      reaction = createFollowUp(next);
+      holdMs = 2500;
+      go("reagindo", now);
     },
-    fail(now) { reaction = null; go("retornando", now); },
+    fail(now) { pending = null; holdMs = 0; go("retornando", now); },
     sample(now) {
       advance(now);
-      if (now >= nextSaccade) {
-        // Microssacadas: os olhos nunca ficam perfeitamente parados.
-        saccade = { x: (random() - .5) * .28, y: (random() - .5) * .16 };
-        nextSaccade = now + 500 + random() * 1700;
-      }
       const elapsed = now - since;
       const base = expressionChannels(mood.expression, mood.intensity);
-      const felt = reaction || appraisal;
       let layer = {};
       let expression = mood.expression;
       let intensity = mood.intensity;
-      const use = (name, value) => { expression = name; intensity = value; return expressionChannels(name, value); };
 
       if (phase === "recebendo") {
-        layer = blendChannels(use("atento", .8), { gazeY: .5, headPitch: .025 });
+        layer = blendChannels(expressionChannels("atento", .8), { gazeY: .45, headPitch: .02 });
+        expression = "atento"; intensity = .8;
       } else if (phase === "lendo") {
-        const sweep = ((elapsed % 700) / 700) * 2 - 1; // olhos varrendo as linhas
-        const hint = elapsed > 320 && appraisal ? expressionChannels(appraisal.expression, appraisal.intensity * .55) : {};
-        layer = blendChannels(use("concentracao", .9), hint, { gazeX: sweep * .45, gazeY: .55 });
+        // Parte do que já estava no rosto e baixa os olhos para "ler".
+        layer = blendChannels(scale(residue, .5), expressionChannels("concentracao", .6), { gazeY: .5, gazeX: -.25 + (elapsed / readMs) * .5 });
+        expression = "concentracao"; intensity = .6;
+      } else if (phase === "reagindo") {
+        const beat = sampleReaction(reaction, elapsed);
+        layer = beat.channels;
+        residue = layer;
+        expression = beat.expression;
+        intensity = (felt || appraisal)?.intensity ?? .5;
       } else if (phase === "pensando") {
-        const hint = appraisal ? expressionChannels(appraisal.expression, appraisal.intensity * .4) : {};
-        const side = Math.floor(elapsed / 2600) % 2 === 0 ? 1 : -.6;
-        const think = use("pensando", .8);
-        layer = blendChannels({ ...think, gazeX: think.gazeX * side, headYaw: think.headYaw * side }, hint);
-      } else if (phase === "reagindo" && felt) {
-        // Ataque rápido, como uma expressão espontânea.
-        layer = use(felt.expression, felt.intensity * Math.min(1, .45 + elapsed / 500));
-        // Mistura: o que o jogador disse continua presente sob a emoção da resposta.
-        if (appraisal && appraisal.cue !== "neutral" && appraisal.expression !== felt.expression) {
-          layer = blendChannels(layer, expressionChannels(appraisal.expression, appraisal.intensity * .25));
+        // Calmo: mantém o que sentiu e desvia o olhar só de vez em quando.
+        if (now >= nextGlance) {
+          if (glance) { glance = null; nextGlance = now + 3000 + random() * 6000; }
+          else {
+            glance = { gazeX: (random() < .5 ? -1 : 1) * (.3 + random() * .35), gazeY: -(.2 + random() * .4), headRoll: (random() - .5) * .04, browInner: .15 };
+            nextGlance = now + 800 + random() * 1600;
+          }
         }
-      } else if (phase === "respondendo" && felt) {
-        layer = use(felt.expression, felt.intensity * .72);
-      } else if (phase === "retornando" && felt) {
-        const left = Math.max(0, 1 - elapsed / RETURN_MS);
-        layer = use(felt.expression, felt.intensity * .72 * left);
+        const emotional = appraisal && !["atento", "neutro"].includes(appraisal.expression);
+        const afterglow = emotional ? expressionChannels(appraisal.expression, AFTERGLOW * (.6 + appraisal.intensity * .5)) : expressionChannels("concentracao", .55);
+        layer = blendChannels(afterglow, glance);
+        residue = layer;
+        expression = emotional ? appraisal.expression : "concentracao";
+        intensity = AFTERGLOW;
+      } else if (phase === "respondendo") {
+        const current = felt || appraisal;
+        layer = current ? expressionChannels(current.expression, Math.min(1, .35 + current.intensity * .5)) : {};
+        residue = layer;
+        expression = current?.expression || expression; intensity = current?.intensity ?? intensity;
+      } else if (phase === "retornando") {
+        layer = scale(residue, Math.max(0, 1 - elapsed / RETURN_MS));
+        expression = (felt || appraisal)?.expression || expression;
       }
 
-      // Humor de fundo perde espaço quando há uma reação ativa.
-      const busy = phase === "reagindo" || phase === "respondendo";
-      const channels = blendChannels(busy ? {} : base, layer);
-      const averted = Math.abs(channels.gazeX) + Math.abs(channels.gazeY) > .5;
-      channels.gazeX = Math.max(-1, Math.min(1, channels.gazeX + saccade.x * (averted ? .4 : 1)));
-      channels.gazeY = Math.max(-1, Math.min(1, channels.gazeY + saccade.y * (averted ? .4 : 1)));
+      // Repouso nunca compete com uma reação: gestos só quando não há conversa.
+      const resting = phase === "repouso";
+      const channels = blendChannels(resting || phase === "recebendo" ? base : {}, layer, resting ? idle.update(now) : {});
       for (const name of Object.keys(style)) channels[name] = Math.max(-1, Math.min(1, channels[name] * style[name]));
       return { state: phase, expression, intensity, channels };
     },
   };
+
+  function scale(layer, k) {
+    return Object.fromEntries(Object.entries(layer || {}).map(([key, value]) => [key, value * k]));
+  }
 }

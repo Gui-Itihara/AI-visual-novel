@@ -30,7 +30,9 @@ const CUES = {
   distress: new RegExp(`${SELF}${DEGREE}${BAD}|\\b(?:perdi (?:meu|minha)|morreu|faleceu|chorei|chorando|terminou comigo|fui demitid[oa]|(?:dia|semana) (?:horrivel|pessim[oa]|dificil|ruim)|nao aguento mais|deu tudo errado)\\b`),
   joy: new RegExp(`${SELF}${DEGREE}${GOOD}|\\b(?:consegui|passei (?:na|no|de)|ganhei|fui promovid[oa]|deu certo|que dia (?:bom|otimo|incrivel))\\b`),
   reunion: /\b(?:(?:feliz|bom|otimo|que alegria) (?:em )?(?:te ver|te encontrar|rever voce|ver voce)|senti (?:sua falta|saudades?)|saudades? (?:de voce|sua)|quanto tempo)\b/,
-  affection: /\b(?:te amo|te adoro|gosto (?:muito )?de voce|voce (?:e|eh|esta|ta) (?:(?:muito|tao|super) )?(?:linda?|bonit[oa]|incrivel|especial|fof[oa]|maravilhos[oa])|queria um abraco|apaixonad[oa] por voce)\b/,
+  compliment: /\b(?:(?:voce (?:e|eh|esta|ta|ficou|fica|parece)|vc (?:e|eh|ta)|que) (?:(?:muito|tao|super|mais|uma? pessoa) )*(?:linda?|bonit[oa]|gat[oa]|incrivel|fof[oa]|maravilhos[oa]|inteligente|especial|charmos[oa])|(?:adoro|amo|gosto d[oa]) (?:o )?(?:seus?|suas?|teu|tua) (?:sorriso|olhos?|jeito|voz|cabelo)|voce (?:e|eh) demais|que sorriso)\b/,
+  affection: /\b(?:te amo|te adoro|gosto (?:muito )?de voce|queria (?:um abraco|te abracar|estar com voce)|apaixonad[oa] por voce|pensei (?:muito )?em voce|voce e importante)\b/,
+  anger: /\b(?:(?:estou|to|fiquei|ando) (?:(?:muito|tao|super|bem|um pouco) )?(?:brav[oa]|irritad[oa]|com raiva|furios[oa]|chatead[oa] com voce|puto|puta)|voce me (?:deixou|deixa) (?:(?:muito|tao|bem) )?(?:brav[oa]|irritad[oa]|com raiva|chatead[oa]|magoad[oa])|que raiva)\b/,
   apology: /\b(?:me desculpa|desculpa|me perdoa|foi mal|peco desculpas)\b/,
   thanks: /\b(?:obrigad[oa]|valeu|agradeco)\b/,
   laughter: /\b(?:k{3,}|(?:ha){2,}h?|(?:he){2,}|rsrs+)\b/,
@@ -86,16 +88,18 @@ export function appraiseMessage(text, context = {}) {
   const unhappy = negated(clauses, new RegExp(`${GOOD}`));
   if (has("hostility")) set("hostility", traits.shy || traits.warm || close ? "magoa" : "irritacao", .85);
   else if (has("fear")) set("fear", "medo", .7);
+  else if (has("anger")) set("anger", "preocupacao", .85);
   else if (has("distress") || unhappy) set("distress", close || traits.warm ? "preocupacao" : "empatia", close ? .9 : .72);
   else if (has("reunion")) set("reunion", resentful ? "curiosidade" : "reconhecimento", resentful ? .45 : .92);
-  else if (has("affection")) set("affection", traits.shy || affinity < 40 ? "constrangimento" : "carinho", .8);
+  else if (has("compliment")) set("compliment", traits.shy || affinity < 10 ? "constrangimento" : "carinho", .85);
+  else if (has("affection")) set("affection", traits.shy && affinity < 25 ? "constrangimento" : "carinho", .85);
   else if (has("joy")) set("joy", "alegria", .82);
   else if (has("apology")) set("apology", resentful ? "magoa" : "carinho", resentful ? .4 : .6);
   else if (has("surprise")) set("surprise", "surpresa", .75);
   else if (has("thanks")) set("thanks", "carinho", .55);
   else if (has("laughter")) set("laughter", "alegria", .65);
   else if (/\?\s*$/.test(plain)) set("question", "curiosidade", .55);
-  else if (context.previous && ["distress", "hostility"].includes(context.previous.cue) && plain.split(/\s+/).length <= 5) {
+  else if (context.previous && ["distress", "hostility", "anger"].includes(context.previous.cue) && plain.split(/\s+/).length <= 5) {
     // Resposta curta ("pois é", "sim") não apaga o clima da fala anterior.
     set(context.previous.cue, context.previous.expression, context.previous.intensity * .7);
   }
@@ -117,11 +121,13 @@ export function reactionForReply(tag, appraisal) {
     case "feliz":
       if (cue === "distress") return pick("empatia", strong);
       if (cue === "reunion") return pick("reconhecimento", strong);
-      if (cue === "affection" || cue === "apology") return pick("carinho", strong);
+      if (cue === "affection" || cue === "compliment" || cue === "apology") return pick("carinho", strong);
+      if (cue === "anger") return pick("preocupacao", strong);
       return pick("alegria", strong);
     case "triste":
       if (cue === "distress") return pick("preocupacao", strong);
       if (cue === "hostility") return pick("magoa", strong);
+      if (cue === "anger") return pick("preocupacao", strong);
       return pick("tristeza", strong);
     case "bravo": return pick("irritacao", strong);
     case "surpreso": return pick("surpresa", strong);

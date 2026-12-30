@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from "react";
 import { getVoiceMetrics } from "@/lib/speech";
 import { createFaceAnimator } from "@/lib/digitalHuman/animator";
+import { createFrameGate, visualPaused } from "@/lib/digitalHuman/scheduler";
 
 // Retrato 2.5D: a foto/ilustração é projetada numa malha densa e cada região do
 // rosto é deformada por canais independentes. Espaço "p": x em [0,1], y em [0,H/W].
 // A projeção em profundidade segue a mesma ideia do LiveAvatar (que continua
 // sendo o fallback).
-const GRID = 128;
+const GRID = 96;
 
 const VERT = `
 attribute vec2 aUV;
@@ -30,12 +31,7 @@ vec2 eyes(vec2 p0, vec4 e, vec4 brow, float side) {
   float eh = max(e.w, 0.04 * uD);
   float ew = 1.25 * e.z;
 
-  // pálpebras seguem a abertura medida deste olho
-  float yl = E.y + 0.9 * e.w;
-  float wx = exp(-pow((p0.x - E.x) / (1.3 * ew), 4.0));
-  float wy = smoothstep(E.y - 4.0 * eh, E.y - 1.3 * eh, p0.y) * (1.0 - smoothstep(yl, yl + 1.4 * eh, p0.y));
-  float closed = clamp(uLid.z + max(-uLid.x, 0.0) * 0.5, 0.0, 1.0);
-  disp.y += (yl - p0.y) * closed * 0.95 * wx * wy;
+  // o piscar é feito por pixel no fragment shader
   disp.y -= max(uLid.x, 0.0) * (1.0 - uLid.z) * 0.85 * eh * g((p0 - (E + vec2(0.0, -1.8 * eh))) / vec2(ew, 1.3 * eh));
   disp.y -= uLid.y * 0.75 * eh * g((p0 - (E + vec2(0.0, 1.5 * eh))) / vec2(ew, 1.1 * eh));
 
@@ -139,10 +135,34 @@ float iris(vec4 i, vec4 e) {
   return disc * open;
 }
 
+// Pálpebra por pixel: a pele acima do olho estica até a linha da pálpebra, que
+// desce em curva. Nítido mesmo com olhos pequenos na imagem.
+vec3 lid(vec2 uv, vec4 e, inout float line) {
+  float x = (uv.x - e.x) / (e.z * 1.18);
+  if (abs(x) >= 1.0) return vec3(uv, 0.0);
+  float closed = clamp(uLid.z + max(-uLid.x, 0.0) * 0.45, 0.0, 1.0);
+  if (closed < 0.01) return vec3(uv, 0.0);
+  float arc = sqrt(1.0 - x * x);
+  float h = max(e.w, 0.03 * uD);
+  float top = e.y - 1.15 * h * arc;
+  float bottom = e.y + 1.05 * h * arc;
+  float edge = mix(top, bottom, closed);
+  float from = top - 2.4 * h;
+  float y = uv.y * uAspect;
+  if (y <= from || y >= edge) return vec3(uv, 0.0);
+  float src = from + (y - from) * (top - from) / (edge - from);
+  line = max(line, (1.0 - smoothstep(0.0, 0.3 * h, edge - y)) * smoothstep(0.35, 0.9, closed) * arc);
+  return vec3(uv.x, src / uAspect, 1.0);
+}
+
 void main() {
   vec2 shift = uGaze * vec2(0.3 * uEye0.z, 0.4 * uEye0.w) * max(iris(uIris0, uEye0), iris(uIris1, uEye1));
-  vec4 tex = texture2D(uTex, vUV - vec2(shift.x, shift.y / uAspect));
-  vec3 rgb = tex.rgb;
+  float lash = 0.0;
+  vec3 l0 = lid(vUV, uEye0, lash);
+  vec3 l1 = lid(vUV, uEye1, lash);
+  vec2 at = l0.z > 0.5 ? l0.xy : (l1.z > 0.5 ? l1.xy : vUV - vec2(shift.x, shift.y / uAspect));
+  vec4 tex = texture2D(uTex, at);
+  vec3 rgb = tex.rgb * (1.0 - 0.45 * lash);
   float a = tex.a;
 
   if (uMouthB.w > 0.01) {
@@ -276,17 +296,23 @@ export default function DigitalHumanAvatar({ src, rig, director, talkMode = "off
 
       const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? .25 : 1;
       const animator = createFaceAnimator({ calm });
+      const gate = createFrameGate();
+      const paused = visualPaused();
       let previous = 0;
+      let lastFrame = null;
 
       const frame = (now) => {
         if (disposed) return;
         try {
           raf = requestAnimationFrame(frame);
-          if (now - previous < 30) return; // ~30 quadros/s poupam a GPU integrada
+          if (now - previous < gate.interval(lastFrame)) return;
           previous = now;
           const current = live.current;
           const face = current.rig;
           const f = animator.update(current.director, now, current.talkMode === "audio" ? getVoiceMetrics().level : 0);
+          lastFrame = f;
+          if (canvas.dataset.state !== f.state) canvas.dataset.state = f.state;
+          if (canvas.dataset.expression !== f.expression) canvas.dataset.expression = f.expression;
           const c = f.channels;
           const point = (q) => [q.x, q.y * aspect];
           const eye = (e) => [e.x, e.y * aspect, e.hw, e.hh * aspect];
@@ -299,9 +325,10 @@ export default function DigitalHumanAvatar({ src, rig, director, talkMode = "off
           const smile = 1 - Math.min(.6, face.rest.smile); // foto já sorrindo: soma menos
           const jaw = 1 - Math.min(.8, face.rest.jaw * 2);
 
-          const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+          const ratio = Math.min(window.devicePixelRatio || 1, 1.25);
           const width = Math.round(canvas.clientWidth * ratio), height = Math.round(canvas.clientHeight * ratio);
           if (width < 2 || height < 2) return;
+          if (!gate.shouldDraw(f, now, `${width}x${height}`)) return;
           if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
           gl.viewport(0, 0, width, height);
           const imageRatio = 1 / aspect, canvasRatio = width / height;
@@ -328,15 +355,14 @@ export default function DigitalHumanAvatar({ src, rig, director, talkMode = "off
           gl.uniform1f(loc.uMw, mw);
           gl.uniform1f(loc.uStretch, c.stretch * k);
           gl.uniform1f(loc.uBreath, f.breath);
-          gl.uniform4f(loc.uBrow, c.browInner * k, c.browOuter * k, c.browDown * k, c.browKnit * k);
+          gl.uniform4f(loc.uBrow, c.browInner * k * 1.35, c.browOuter * k * 1.35, c.browDown * k * 1.5, c.browKnit * k * 1.35);
           gl.uniform4f(loc.uLid, c.lidWide * k, c.squint * k, f.blink, c.cheek * k);
-          gl.uniform4f(loc.uMouthA, c.smileL * k * smile, c.smileR * k * smile, c.frown * k, c.lipPress * k);
+          gl.uniform4f(loc.uMouthA, c.smileL * k * smile, c.smileR * k * smile, c.frown * k * 1.3, c.lipPress * k);
           gl.uniform4f(loc.uMouthB, Math.min(1, c.lipsPart * k * jaw), c.pucker * k, c.noseWrinkle * k, c.blush * k);
           gl.uniform4f(loc.uHead, f.head.yaw * hm, f.head.pitch * hm, f.head.roll * hm, f.head.lean * hm);
           gl.uniform2f(loc.uGaze, c.gazeX, c.gazeY);
           gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
-          if (canvas.dataset.state !== f.state) canvas.dataset.state = f.state;
-          if (canvas.dataset.expression !== f.expression) canvas.dataset.expression = f.expression;
+          if (paused) cancelAnimationFrame(raf);
         } catch (error) {
           fail(error);
         }

@@ -238,6 +238,7 @@ export default function Novel({ embedded=false, characterId: embeddedCharacterId
   // Preserve an existing character portrait in conversations after Ara customization.
   const classicPortrait = (
     <AnimatedCharacter
+      idleMotion={0}
       avatarUrl={character.avatar_url}
       name={character.name}
       isTalking={isTalking}

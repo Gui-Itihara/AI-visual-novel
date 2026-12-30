@@ -49,17 +49,13 @@ test("percorre os estados de uma conversa e volta ao repouso", () => {
   const appraisal = appraiseMessage("Estou muito feliz em te ver!");
   director.userMessage(appraisal, "Estou muito feliz em te ver!", 100);
   assert.equal(director.sample(200).state, "lendo");
-  assert.equal(director.sample(2500).state, "pensando");
-  director.reply(reactionForReply("feliz", appraisal), 3000);
-  const reacting = director.sample(3600);
-  assert.equal(reacting.state, "reagindo");
-  assert.ok(reacting.channels.smileL > .6);
-  director.replyComplete(reactionForReply("feliz", appraisal), "Que bom!", 3700);
-  assert.equal(director.sample(5300).state, "respondendo");
-  assert.equal(director.sample(7700).state, "retornando");
-  const rest = director.sample(11000);
-  assert.equal(rest.state, "repouso");
-  assert.equal(rest.channels.smileL, 0);
+  assert.equal(director.sample(900).state, "reagindo");
+  assert.equal(director.sample(9000).state, "pensando");
+  director.replyComplete(reactionForReply("feliz", appraisal), "Que bom!", 20000);
+  assert.equal(director.sample(20100).state, "respondendo");
+  assert.ok(director.sample(20200).channels.smileL > .4);
+  assert.equal(director.sample(24000).state, "retornando");
+  assert.equal(director.sample(29000).state, "repouso");
 });
 
 test("análise tardia não contradiz a reação e erro não trava o rosto", () => {
@@ -67,10 +63,11 @@ test("análise tardia não contradiz a reação e erro não trava o rosto", () =
   const appraisal = appraiseMessage("Estou muito triste");
   director.userMessage(appraisal, "x", 0);
   director.replyComplete(reactionForReply("triste", appraisal), "Sinto muito.", 100);
-  director.refine(reactionFromEmotions([{ emotion: "happiness", intensity: 30 }]), 200);
-  assert.equal(director.sample(300).expression, "preocupacao");
-  director.fail(400);
-  assert.equal(director.sample(5000).state, "repouso");
+  for (let t = 200; t < 7000; t += 200) director.sample(t);
+  director.refine(reactionFromEmotions([{ emotion: "happiness", intensity: 30 }]), 7000);
+  assert.notEqual(director.sample(7100).expression, "alegria");
+  director.fail(7200);
+  assert.equal(director.sample(12000).state, "repouso");
 });
 
 test("intensidade é limitada", () => {

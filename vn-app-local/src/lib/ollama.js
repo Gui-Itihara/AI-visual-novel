@@ -75,6 +75,11 @@ export async function invokeLLMStream(prompt, onChunk, { signal, options } = {})
         continue; // linha corrompida/parcial, ignora
       }
       if (obj.error) throw new Error(obj.error);
+      if (obj.done && obj.eval_duration) {
+        // Para comparar desempenho: aparece no console do navegador (F12).
+        const s = (ns) => ((ns || 0) / 1e9).toFixed(1);
+        console.info(`[ollama] total ${s(obj.total_duration)}s · prompt ${s(obj.prompt_eval_duration)}s · ${(obj.eval_count / (obj.eval_duration / 1e9)).toFixed(1)} tokens/s`);
+      }
       if (obj.response) {
         full += obj.response;
         onChunk?.(obj.response, full);

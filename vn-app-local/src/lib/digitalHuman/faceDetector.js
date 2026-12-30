@@ -2,6 +2,7 @@
 const MODEL_URL = `${import.meta.env.BASE_URL}mediapipe/face_landmarker.task`;
 const TIMEOUT_MS = 30000;
 let queue = Promise.resolve();
+const inFlight = new Map(); // o mesmo retrato nunca é detectado duas vezes em paralelo
 
 async function run(src) {
   const response = await fetch(MODEL_URL);
@@ -38,7 +39,9 @@ async function run(src) {
 }
 
 export function detectFace(src) {
-  const job = queue.then(() => run(src));
+  if (inFlight.has(src)) return inFlight.get(src);
+  const job = queue.then(() => run(src)).finally(() => inFlight.delete(src));
   queue = job.catch(() => {});
+  inFlight.set(src, job);
   return job;
 }

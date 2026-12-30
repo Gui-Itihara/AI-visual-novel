@@ -22,9 +22,9 @@ export default function DialogueBox({ speaker, text, typing }) {
         clearInterval(t);
         return;
       }
-      shownRef.current = text.slice(0, shownRef.current.length + 2);
+      shownRef.current = text.slice(0, shownRef.current.length + 4);
       setShown(shownRef.current);
-    }, 18);
+    }, 40); // menos re-renderizações por segundo enquanto o modelo gera
     return () => clearInterval(t);
   }, [text]);
 

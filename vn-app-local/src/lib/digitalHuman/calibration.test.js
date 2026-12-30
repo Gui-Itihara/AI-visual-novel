@@ -39,11 +39,11 @@ test("calibração manual e cache por imagem", () => {
 test("animador suaviza e alimenta morph targets", () => {
   const director = createDirector({ random: () => .5 });
   director.userMessage(appraiseMessage("socorro, ouvi um barulho"), "socorro", 0);
-  director.reply(appraiseMessage("socorro, ouvi um barulho"), 10);
+  director.sample(500);
   const animator = createFaceAnimator({ blinker: { update: () => 0 } });
-  animator.update(director, 600);
+  animator.update(director, 700);
   let previous = 0, frame;
-  for (let now = 633; now < 1600; now += 33) {
+  for (let now = 733; now < 1600; now += 33) {
     frame = animator.update(director, now);
     assert.ok(Math.abs(frame.channels.lidWide - previous) < .35, "sem saltos");
     previous = frame.channels.lidWide;
@@ -59,8 +59,8 @@ test("temperamento altera a expressão", () => {
     d.setPersona(persona);
     const a = appraiseMessage("consegui!");
     d.userMessage(a, "consegui!", 0);
-    d.reply(a, 10);
-    return d.sample(900).channels.smileL;
+    d.sample(500);
+    return d.sample(1400).channels.smileL;
   };
   assert.ok(smile("fria e séria") < smile("gentil"));
 });

@@ -97,14 +97,14 @@ export function imageKey(src) {
 export function loadRig(id, src, storage = globalThis.localStorage) {
   try {
     const entry = JSON.parse(storage.getItem(RIG_STORAGE_KEY) || "{}")[id];
-    return entry?.image === imageKey(src) ? entry.rig : null;
+    return entry?.image === imageKey(src) ? entry.rig || (entry.rejected ? { rejected: true } : null) : null;
   } catch { return null; }
 }
 
 export function saveRig(id, src, rig, storage = globalThis.localStorage) {
   try {
     const all = JSON.parse(storage.getItem(RIG_STORAGE_KEY) || "{}");
-    all[id] = { image: imageKey(src), rig };
+    all[id] = rig ? { image: imageKey(src), rig } : { image: imageKey(src), rejected: true };
     storage.setItem(RIG_STORAGE_KEY, JSON.stringify(all));
   } catch { /* sem espaço: detecta de novo na próxima vez */ }
 }

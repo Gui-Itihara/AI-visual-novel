@@ -21,6 +21,10 @@
 - Sem animações de sentar, ler, comer ou gesticular (só postura deslocada e balanço).
 - Encontros entre NPCs são pouco frequentes; calibrar após jogar.
 - Retrato não tem expressão por emoção sem calibração facial.
+- Digital Human: reações por evento (`reactions.js`), piscada e repouso aleatórios (`idle.js`),
+  desenho sob demanda (`scheduler.js`); `?visual=pausado` compara o Ollama sem animação.
+  Pendências de desempenho já existentes: o mapa renderiza atrás da conversa visual e a análise
+  semântica ocupa o Ollama após cada resposta.
 - Personagem digital ainda não é fotorrealista: deforma uma única imagem. Falta testar com Ollama
   real, medir FPS na HD 520 e avaliar o visual com os retratos do jogo.
 - `Mapa.jsx` precisa ser dividido quando for alterado de novo.

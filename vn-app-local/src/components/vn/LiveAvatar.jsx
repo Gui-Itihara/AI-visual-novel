@@ -302,6 +302,7 @@ export default function LiveAvatar({
   emotion = "neutro",
   talkMode = "off",
   thinking = false,
+  idle = 1, // 0 desliga o balanço contínuo de repouso
   manualOpen = null,
   manualBlink = null,
   manualWidth = null,
@@ -315,7 +316,7 @@ export default function LiveAvatar({
   const canvasRef = useRef(null);
   const live = useRef({});
   const unsupportedRef = useRef(onUnsupported);
-  live.current = { face, emotion, talkMode, thinking, manualOpen, manualBlink, manualWidth, manualYaw, manualPitch, talkText };
+  live.current = { idle, face, emotion, talkMode, thinking, manualOpen, manualBlink, manualWidth, manualYaw, manualPitch, talkText };
   unsupportedRef.current = onUnsupported;
 
   useEffect(() => {
@@ -521,17 +522,18 @@ export default function LiveAvatar({
         const tPitch = preset.headPitch * k + glance.pitch + (cur.thinking ? -0.06 : 0) + talkLevel * 0.03;
         st.yaw = damp(st.yaw, tYaw, 2.5, dt);
         st.pitch = damp(st.pitch, tPitch, 3, dt);
-        let yaw = (st.yaw + 0.045 * Math.sin(t * 0.31) + 0.025 * Math.sin(t * 0.77 + 1.0)
+        const sway = cur.idle;
+        let yaw = (st.yaw + sway * (0.045 * Math.sin(t * 0.31) + 0.025 * Math.sin(t * 0.77 + 1.0))
           + st.talkMix * 0.02 * Math.sin(t * 1.3)) * hm;
-        let pitch = (st.pitch + 0.02 * Math.sin(t * 0.43 + 0.5)) * hm;
+        let pitch = (st.pitch + sway * 0.02 * Math.sin(t * 0.43 + 0.5)) * hm;
         if (cur.manualYaw != null) yaw = cur.manualYaw;
         if (cur.manualPitch != null) pitch = cur.manualPitch;
         yaw = clamp(yaw, -0.32, 0.32);
         pitch = clamp(pitch, -0.22, 0.22);
 
-        const theta = (st.headTilt + 0.012 * Math.sin(t * 0.7) + 0.006 * Math.sin(t * 1.9 + 1.3)
+        const theta = (st.headTilt + sway * (0.012 * Math.sin(t * 0.7) + 0.006 * Math.sin(t * 1.9 + 1.3))
           + st.talkMix * 0.012 * Math.sin(t * 2.3)) * (0.4 + 0.6 * hm);
-        const tx = geo.d * 0.02 * Math.sin(t * 0.5 + 0.4) * hm;
+        const tx = sway * geo.d * 0.02 * Math.sin(t * 0.5 + 0.4) * hm;
         const ty = geo.d * (st.headY + 0.012 * Math.sin(t * 1.5)) * (0.4 + 0.6 * hm);
         const scale = 1 + 0.004 * Math.sin(t * 1.6);
 

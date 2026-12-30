@@ -20,14 +20,16 @@ function useCalibration(characterId, src, face) {
     if (!src) return undefined;
     let alive = true;
     const cached = attempt === 0 ? loadRig(characterId, src) : null;
-    if (cached) { setResult({ src, rig: cached, note: "" }); return undefined; }
+    if (cached && !cached.rejected) { setResult({ src, rig: cached, note: "" }); return undefined; }
     setResult({ src, rig: null, note: "Calibrando o rosto…" });
     (async () => {
       let rig = null;
       let reason = "Rosto não reconhecido (use uma imagem de frente).";
-      try {
+      // Retrato já recusado: não roda o detector de novo a cada abertura.
+      if (!cached?.rejected) try {
         const found = await detectFace(src);
         rig = rigFromLandmarks(found.landmarks, found.blendshapes, found.width, found.height);
+        if (!rig) saveRig(characterId, src, null);
       } catch (error) {
         reason = error.message;
         console.warn("Calibração facial:", error);
@@ -39,7 +41,7 @@ function useCalibration(characterId, src, face) {
         await image.decode().catch(() => {});
         rig = rigFromManual(face, image.naturalWidth || 1, image.naturalHeight || 1);
       }
-      if (alive) setResult({ src, rig, note: rig?.source === "mediapipe" ? "" : reason });
+      if (alive) setResult({ src, rig, note: rig?.source === "mediapipe" ? "" : `${reason} ${rig ? "Reações ativas com os pontos do editor." : "Reações faciais desativadas."}` });
     })();
     return () => { alive = false; };
   }, [characterId, src, face, attempt]);
@@ -67,6 +69,7 @@ export default function DigitalHumanPortrait({ characterId, src, face, name, dir
         // o "!" impede a regra do palco de esticar este aviso
         <div className="absolute !top-auto !bottom-1 right-3 z-20 !h-auto max-w-[45%] text-right text-[11px] text-white/55">
           {note && <p role="status">{note}</p>}
+          {avatar && <p data-testid="face-status">Reações faciais ativas{rig?.source === "mediapipe" ? " (MediaPipe)" : ""}</p>}
           <button type="button" onClick={recalibrate} className="underline hover:text-white">Recalibrar rosto</button>
         </div>
       )}

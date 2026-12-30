@@ -7,6 +7,7 @@ import { isValidFace } from "@/lib/faceRig";
 // a voz, piscadas, emoções). Sem calibração (ou sem WebGL), cai no efeito
 // simples de antes: imagem balançando enquanto fala.
 export default function AnimatedCharacter({
+  idleMotion = 1,
   avatarUrl,
   name,
   isTalking,
@@ -77,6 +78,7 @@ export default function AnimatedCharacter({
             emotion={emotion}
             talkMode={talkMode}
             thinking={thinking}
+            idle={idleMotion}
             talkText={talkText}
             onUnsupported={() => setGlFailed(true)}
             style={{ filter: "drop-shadow(0 8px 32px rgba(0,0,0,0.6))" }}
