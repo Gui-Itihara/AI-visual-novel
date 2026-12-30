@@ -15,6 +15,8 @@ import { createAvatarModel } from "@/lib/avatarModel3d";
 import { createAvatarLocomotion } from "@/lib/avatarLocomotion";
 import { applyCustomization, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization } from "@/lib/avatarCustomization";
 import { createCachedAvatarInstance } from "@/lib/avatarModelCache";
+import { createAraRig } from "@/lib/araRig";
+import { createRigScheduler } from "@/lib/araRigScheduler";
 import { createNavigation } from "@/lib/npcSimulation/navigation";
 import { setPath, stepAgent, turnToward } from "@/lib/npcSimulation/steering";
 import { buildDestinations, cruiseSpeed, shouldAbandon } from "@/lib/npcSimulation/behavior";
@@ -779,6 +781,7 @@ export default function Mapa() {
     };
     window.__vnMapNpcPersist=()=>{saveNpcRoutines();persistPeople();};
     const cachedAvatarReleases = [];
+    const rigs = createRigScheduler(camera);
 
     snapshotRef.current=()=>{
       const visibility=[];
@@ -833,7 +836,10 @@ export default function Mapa() {
           if(customAvatar){
             cachedInstance=await createCachedAvatarInstance(customModelId, appearance, character.name);
             if(disposed){cachedInstance.release();return;}
-            cachedAvatarReleases.push(cachedInstance.release);
+            const instance=cachedInstance;
+            person.rig=createAraRig(instance.scene);
+            const rig=person.rig;
+            cachedAvatarReleases.push(()=>{rig?.dispose();instance.release();});
             gltf={scene:cachedInstance.scene,animations:cachedInstance.animations};
           }else{
             if(!file)throw new Error("Modelo 3D ausente");
@@ -914,6 +920,7 @@ export default function Mapa() {
               avatarRoot.visible = false;avatarRoot.userData.groundOffset = -bounds.min.y * scale * appearance.body.height;avatarRoot.userData.araAvatar = generated;
               const idleClip = generated.clip("idle"),walkClip = generated.clip("walk"),runClip = generated.clip("run");
               if (idleClip) { const mixer = new THREE.AnimationMixer(model),idle = mixer.clipAction(idleClip),walk = mixer.clipAction(walkClip || idleClip),run = mixer.clipAction(runClip || walkClip || idleClip);idle.play();avatarRoot.userData.animationMixer=mixer;avatarRoot.userData.idleAction=idle;avatarRoot.userData.walkAction=walk;avatarRoot.userData.runAction=run;avatarRoot.userData.currentAction=idle; }
+              avatarRoot.userData.rig = createAraRig(model);
               scene.add(avatarRoot);previewRoots.set(variant, avatarRoot);return avatarRoot;
             }
             const [{ GLTFLoader }, { MeshoptDecoder }, response] = await Promise.all([
@@ -1121,6 +1128,7 @@ export default function Mapa() {
       schoolCeiling.visible=!topViewRef.current&&!playerInsideSchool;
       for (const p of people) {
         p.vrm?.update(dt);
+        p.rig?.restore();
         p.mixer?.update(dt);p.araAvatar?.update(dt);
         p.playerRelationship=getRelationship(relationshipsRef.current,"player",p.character.id);
         updateNpcNeeds(p,dt*24/900);
@@ -1210,6 +1218,8 @@ export default function Mapa() {
         p.indoors=p.activity==="interacting"&&Boolean(p.interaction?.indoor);
         if(p.body){p.body.visible=!p.indoors;p.body.rotation.z=p.activity==="social"?.025*Math.sin(performance.now()*.004+p.walkCycle):0;}
         p.tag.visible=!p.indoors;
+        // Sentado ou usando um objeto, a pose é deslocada de propósito: sem pés no chão.
+        if(p.rig&&!p.indoors)rigs.update(p.rig,dt,p.pos,{speed:p.moveSpeed,grounded:p.activity!=="interacting",posture:p.activity!=="interacting"});
       }
       if(simulationElapsed>=1){if(panelOpenRef.current)setDiagnosticData(people.map((p)=>({id:p.character.id,name:p.character.name,needs:{...p.needs},personality:p.personality,emotions:p.emotions,activity:p.activity,target:p.target,interaction:p.interaction,decision:p.decision,relationships:people.filter((other)=>other!==p).map((other)=>({name:other.character.name,...getRelationship(relationshipsRef.current,p.character.id,other.character.id)})),memories:socialCache.characters[p.character.id]?.memories||[],navigation:p.path?.length?`${p.path.length} pontos de rota`:"parado"})));simulationElapsed=0;}
       const turnInput = visualConversationRef.current ? 0 : axis("ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight");
@@ -1252,6 +1262,7 @@ export default function Mapa() {
       }
       for (const avatarRoot of previewRoots.values()) {
         avatarRoot.userData.animationSpeed = playerMoveSpeed;
+        avatarRoot.userData.rig?.restore();
         avatarRoot.userData.animationMixer?.update(dt);
         avatarRoot.userData.araAvatar?.update(dt);
         const nextAction = playerMoveSpeed > SPEED * 0.9 && running ? (avatarRoot.userData.runAction || avatarRoot.userData.walkAction) : playerMoveSpeed > 0.08 ? avatarRoot.userData.walkAction : avatarRoot.userData.idleAction;
@@ -1265,6 +1276,7 @@ export default function Mapa() {
         avatarRoot.position.set(player.x, avatarRoot.userData.groundOffset, player.z);
         avatarRoot.rotation.y = player.yaw + Math.PI;
         avatarRoot.visible = variant === activePreviewVariant && (topViewRef.current || thirdPersonRef.current);
+        if (avatarRoot.visible && avatarRoot.userData.rig) rigs.update(avatarRoot.userData.rig, dt, player, { speed: playerMoveSpeed, grounded: true });
       }
 
       const activeResidence=residentialAssemblies.find((house)=>house.isInside(player.x,player.z));
@@ -1346,7 +1358,7 @@ export default function Mapa() {
       window.removeEventListener("blur", onBlur);
       playerAvatarLoaderRef.current = null;
       cachedAvatarReleases.forEach((release) => release());
-      for (const avatarRoot of previewRoots.values()) avatarRoot.userData.araAvatar?.dispose();
+      for (const avatarRoot of previewRoots.values()) { avatarRoot.userData.rig?.dispose(); avatarRoot.userData.araAvatar?.dispose(); }
                   disposeSceneResources(scene);
       renderer.dispose();
       renderer.forceContextLoss();

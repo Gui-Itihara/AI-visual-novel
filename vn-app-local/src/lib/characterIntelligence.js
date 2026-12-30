@@ -26,6 +26,12 @@ export const MODIFIERS = {
   "mouth/mouth-upperlip-volume": "Lábio superior", "mouth/mouth-lowerlip-volume": "Lábio inferior", "eyes/eye-scale": "Tamanho dos olhos",
   "forehead/forehead-scale-vert": "Altura da testa", "ears/ear-scale": "Tamanho das orelhas",
 };
+// Controles de tronco do Ara, conferidos na geometria gerada (mudam nos dois sentidos).
+const BODY_MODIFIERS = {
+  "torso/torso-scale-horiz": "Largura do tronco", "torso/torso-muscle-pectoral": "Volume do peitoral",
+  "armslegs/upperarm-shoulder-muscle": "Volume dos ombros",
+};
+Object.assign(MODIFIERS, BODY_MODIFIERS);
 const MIN_AGE = .34; // somente adultos
 
 const norm = (t) => String(t || "").toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
@@ -33,10 +39,10 @@ const AREAS = {
   face: /\b(rosto|face|queixo|maxilar|bochecha|macas|nariz|boca|labios?|testa|orelhas?|feicoes|sobrancelhas?|idade|anos|jovem|velh\w+|idos\w+)\b/,
   eyes: /\b(olhos?)\b/, hair: /\b(cabelos?|penteado|franja|careca|raspad\w+|tranca\w*|coque|rabo de cavalo|moicano|black power)\b/,
   beard: /\b(barba|bigode|cavanhaque|barbead\w+)\b/, skin: /\b(pele|bronzead\w+)\b/,
-  body: /\b(corpo|porte|altura|alt[oa]|baix[oa]|peso|magr\w+|gord\w+|muscul\w+|atletic\w+|fort\w+|esbelt\w+|robust\w+|proporcoes)\b/,
+  body: /\b(corpo|porte|altura|alt[oa]|baix[oa]|peso|magr\w+|gord\w+|muscul\w+|atletic\w+|fort\w+|esbelt\w+|robust\w+|proporcoes|ombros?|peitoral|tronco)\b/,
   clothes: /\b(roupas?|vestid\w+|camisa|camiseta|blusa|jaqueta|casaco|paleto|terno|calcas?|saia|shorts?|bermuda|sapatos?|botas?|tenis|sandalias?|saltos?|brincos?|social|casual|esportiv\w+)\b/,
 };
-const areaOf = (field) => field.startsWith("mod:") || ["age", "eyebrows"].includes(field) ? "face" : ["height", "muscle", "weight", "proportions"].includes(field) ? "body"
+const areaOf = (field) => field.startsWith("mod:") && field.slice(4) in BODY_MODIFIERS ? "body" : field.startsWith("mod:") || ["age", "eyebrows"].includes(field) ? "face" : ["height", "muscle", "weight", "proportions"].includes(field) ? "body"
   : ["hair", "hairColor"].includes(field) ? "hair" : ["facialHair", "beardColor"].includes(field) ? "beard" : field === "skinTint" ? "skin" : field === "eyes" ? "eyes" : "clothes";
 const areasIn = (text) => Object.keys(AREAS).filter((a) => AREAS[a].test(text));
 
@@ -53,7 +59,7 @@ function clauses(text) {
   const parts = [];
   for (const piece of norm(text).split(/[.;,:!?]+|\bmas\b|\be (?=(?:mude|modifique|altere|ajuste|troque|deixe|aumente|diminua|mantenha)\b)/)) {
     // " e " só separa quando começa outro assunto.
-    for (const sub of piece.split(/\be (?=(?:\w+ )?(?:olhos|rosto|cabelos?|barba|pele|roupas?|corpo|nariz|boca|labios|queixo|orelhas|testa|musculatura|porte)\b)/)) if (sub.trim()) parts.push(sub.trim());
+    for (const sub of piece.split(/\be (?=(?:\w+ )?(?:olhos|rosto|cabelos?|barba|pele|roupas?|corpo|ombros?|peitoral|tronco|nariz|boca|labios|queixo|orelhas|testa|musculatura|porte)\b)/)) if (sub.trim()) parts.push(sub.trim());
   }
   return parts;
 }
@@ -156,6 +162,11 @@ export function interpretDescription(text, { modelId = "ara3d-male", params = {}
     feature(/\btesta\b/, "forehead/forehead-scale-vert", BIG, SMALL);
     feature(/\borelhas\b/, "ears/ear-scale", BIG, SMALL);
 
+    // Tronco
+    feature(/\bombros\b/, "armslegs/upperarm-shoulder-muscle", BIG, SMALL);
+    feature(/\bpeitoral\b/, "torso/torso-muscle-pectoral", BIG, SMALL);
+    feature(/\btronco\b/, "torso/torso-scale-horiz", BIG, SMALL);
+
     // Roupas
     const outfit = (top, jacket, bottom, shoes) => { set("top", top); set("jacket", jacket); set("bottom", bottom); set("shoes", shoes); };
     if (/\b(socia\w+|formal|formais|executiv\w+|terno)\b/.test(c)) female ? outfit("silk_blouse", "suit_jacket", /\bsaia\b/.test(c) ? "pencil_skirt_midi" : "suit_trousers", "loafers") : outfit("suit_shirt_tie", "suit_jacket", "suit_trousers", "oxfords");
@@ -178,7 +189,7 @@ export const llmPrompt = (text) => `Você configura um personagem 3D. Converta o
 Números de 0 a 1: height, muscle, weight, age.
 Listas: ${Object.entries(ENUMS).map(([k, v]) => `${k}=[${v.join(",")}]`).join("; ")}.
 Cores "#rrggbb": hairColor, beardColor, skinTint.
-Rosto (de -1 a 1): ${Object.entries(MODIFIERS).map(([k, v]) => `"mod:${k}" (${v})`).join(", ")}.
+Rosto e tronco (de -1 a 1): ${Object.entries(MODIFIERS).map(([k, v]) => `"mod:${k}" (${v})`).join(", ")}.
 Pedido: ${text}
 Responda somente: {"campos": {...}, "nao_suportado": ["..."]}`;
 

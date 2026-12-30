@@ -10,6 +10,8 @@ import {
   ARA3D_DEFAULTS, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization, savePlayerCustomization,
 } from "@/lib/avatarCustomization";
 import CharacterAIPanel from "@/components/CharacterAIPanel";
+import MotionTestPanel from "@/components/MotionTestPanel";
+import { createAraRig } from "@/lib/araRig";
 import { mergeFace } from "@/lib/characterIntelligence";
 
 const CATEGORIES = [
@@ -38,6 +40,10 @@ const ARA_HAIR = ["none", "afro01", "bob01", "bob02", "braid01", "culturalibre_h
 const ARA_BEARDS = ["none", "stubble", "mustache", "mustache_stubble", "goatee", "short_beard", "full_beard", "long_beard"];
 const ARA_EYES = ["blue", "bluegreen", "brown", "darkbrown", "blackbrown", "brownlight", "deepblue", "green", "grey", "ice", "lightblue"];
 const ARA_BROWS = ["none", "eyebrow001", "eyebrow002", "eyebrow003", "eyebrow004", "eyebrow005", "eyebrow006", "eyebrow007", "eyebrow008", "eyebrow009", "eyebrow010", "eyebrow011", "eyebrow012"];
+
+const SPEEDS = { idle: 0, walk: 1.2, run: 3 };
+const STEP = { x0: 0.05, x1: 0.55, z0: -0.25, z1: 0.4, height: 0.12 };
+const testGround = (terrain) => (p) => ({ height: terrain && p.x > STEP.x0 && p.x < STEP.x1 && p.z > STEP.z0 && p.z < STEP.z1 ? STEP.height : 0 });
 
 function disposeModel(root) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -69,6 +75,12 @@ export default function AvatarCustomization() {
   const modelRef = useRef(null);
   const araAvatarRef = useRef(null);
   const mixerRef = useRef(null);
+  const rigRef = useRef(null);
+  const actionRef = useRef(null);
+  const propsRef = useRef(null);
+  const [motion, setMotion] = useState({ clip: "idle", helpers: true, terrain: false, hand: false });
+  const motionRef = useRef(motion);
+  motionRef.current = motion;
   const baseGroundRef = useRef(0);
   const controlsRef = useRef(null);
   const requestRef = useRef(0);
@@ -166,11 +178,27 @@ export default function AvatarCustomization() {
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(host);
     resize();
+    const step = new THREE.Mesh(new THREE.BoxGeometry(STEP.x1 - STEP.x0, STEP.height, STEP.z1 - STEP.z0), new THREE.MeshStandardMaterial({ color: "#4a4666", roughness: 0.9 }));
+    step.position.set((STEP.x0 + STEP.x1) / 2, STEP.height / 2 - 0.004, (STEP.z0 + STEP.z1) / 2);
+    const target = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshBasicMaterial({ color: "#f0abfc" }));
+    target.position.set(-0.27, 1.26, 0.4);
+    step.visible = target.visible = false;
+    scene.add(step, target);
+    propsRef.current = { step, target };
     const clock = new THREE.Clock();
     const animate = () => {
       const delta = Math.min(clock.getDelta(), 0.05);
+      const test = motionRef.current;
+      const rig = rigRef.current;
+      rig?.restore();
       mixerRef.current?.update(delta);
       araAvatarRef.current?.update(delta);
+      step.visible = Boolean(rig && test.terrain);
+      target.visible = Boolean(rig && test.hand);
+      if (rig) {
+        rig.setHelpers(test.helpers);
+        rig.update(delta, { speed: SPEEDS[test.clip], ground: testGround(test.terrain), hands: { right: test.hand ? target.position : null } });
+      }
       controls.update();
       renderer.render(scene, camera);
       frame = requestAnimationFrame(animate);
@@ -190,6 +218,7 @@ export default function AvatarCustomization() {
       const root = modelRootRef.current;
       root?.removeFromParent();
       if (araAvatarRef.current) araAvatarRef.current.dispose(); else if (root) disposeModel(root);
+      rigRef.current?.dispose();rigRef.current = null;
       modelRootRef.current = null;
       modelRef.current = null;
       mixerRef.current?.stopAllAction();mixerRef.current = null;
@@ -211,11 +240,13 @@ export default function AvatarCustomization() {
     const araModel = modelId === "ara3d-male" || modelId === "ara3d-female";
     const previous = modelRootRef.current;
     if (!araModel) {
+      rigRef.current?.dispose();rigRef.current = null;
       previous?.removeFromParent();
       if (araAvatarRef.current) araAvatarRef.current.dispose(); else if (previous) disposeModel(previous);
       araAvatarRef.current = null;modelRootRef.current = null;modelRef.current = null;
     }
-    mixerRef.current?.stopAllAction();mixerRef.current = null;
+    rigRef.current?.restore();
+    mixerRef.current?.stopAllAction();mixerRef.current = null;actionRef.current = null;
     setLoadingModel(true);
     setError("");
     setCapabilities({ colors: [], morphs: [], parts: [] });
@@ -271,12 +302,14 @@ export default function AvatarCustomization() {
       if (!live || request !== requestRef.current) { if (generated) generated.dispose(); else disposeModel(root); return; }
       if (previous && araModel) {
         previous.removeFromParent();
+        rigRef.current?.dispose();rigRef.current = null;
         if (araAvatarRef.current) araAvatarRef.current.dispose(); else disposeModel(previous);
       }
       scene.add(root);
       modelRootRef.current = root;
       modelRef.current = model;
       araAvatarRef.current = generated;
+      rigRef.current = generated ? createAraRig(model) : null;
       baseGroundRef.current = root.userData.groundOffset;
       const rootBounds = new THREE.Box3().setFromObject(root);
       const rootCenter = rootBounds.getCenter(new THREE.Vector3());
@@ -299,7 +332,8 @@ export default function AvatarCustomization() {
         const mixer = new THREE.AnimationMixer(model);
         mixerRef.current = mixer;
         const idle = araModel ? generated.clip("idle") : gltf.animations.find((clip) => /idle|rest|stand/i.test(clip.name)) || gltf.animations[0];
-        if (idle) mixer.clipAction(idle).play();
+        const clip = (araModel && generated.clip(motionRef.current.clip)) || idle;
+        if (clip) { actionRef.current = mixer.clipAction(clip); actionRef.current.play(); }
       }
       setLoadingModel(false);
     };
@@ -315,6 +349,17 @@ export default function AvatarCustomization() {
     return () => { live = false; if (timer) window.clearTimeout(timer); };
   // Model replacement is tied to identity and model only; appearance edits are applied below.
   }, [ready, selectedKey, modelId, modelId.startsWith("ara3d-") ? JSON.stringify(draft.ara) : "", draftName]);
+
+  useEffect(() => {
+    const clip = araAvatarRef.current?.clip(motion.clip);
+    const mixer = mixerRef.current;
+    if (!clip || !mixer) return;
+    const next = mixer.clipAction(clip);
+    if (next === actionRef.current) return;
+    next.reset().play();
+    actionRef.current?.crossFadeTo(next, 0.25, false);
+    actionRef.current = next;
+  }, [motion.clip, loadingModel]);
 
   useEffect(() => {
     if (!modelRef.current || loadingModel) return;
@@ -482,6 +527,7 @@ export default function AvatarCustomization() {
         {(!selectedCharacter || !(selectedCharacter.map_vrm_id || selectedCharacter.vrm_id)) && <div className="absolute right-4 top-4"><label className="block text-[10px] uppercase tracking-wider text-white/45">Ara 3D Gen<select aria-label="Gênero do personagem" value={modelId} onChange={(event) => setPlayerModel(event.target.value)} className="mt-1 block rounded-xl border border-white/10 bg-[#171622] px-3 py-2 text-xs text-white"><option value="ara3d-male">Masculino</option><option value="ara3d-female">Feminino</option></select></label></div>}
         <div className="absolute bottom-16 left-1/2 flex -translate-x-1/2 flex-wrap justify-center gap-1 rounded-xl border border-white/10 bg-black/45 p-1 backdrop-blur"><button onClick={() => frameCamera("full")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">Corpo</button><button onClick={() => frameCamera("face")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">Rosto</button><button onClick={() => frameCamera("quarter")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">3/4</button><button onClick={() => frameCamera("side")} className="rounded-lg px-2.5 py-2 text-[10px] text-white/75 hover:bg-white/10">Perfil</button></div>
         <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-black/35 px-4 py-2 text-[11px] text-white/55 backdrop-blur"><RotateCcw className="h-3 w-3"/>Arraste para girar · role para aproximar</div>
+        {modelId.startsWith("ara3d-") && <MotionTestPanel value={motion} onChange={setMotion} />}
         {loadingModel && <div className="absolute inset-0 grid place-items-center bg-[#11101b]/65 backdrop-blur-sm"><div className="flex items-center gap-3 rounded-full border border-white/10 bg-black/30 px-5 py-3 text-sm text-white/75"><LoaderCircle className="h-4 w-4 animate-spin"/>Gerando personagem Ara 3D…</div></div>}
         {error && <div role="alert" className="absolute bottom-16 left-1/2 max-w-[85%] -translate-x-1/2 rounded-xl border border-rose-200/20 bg-rose-950/75 px-4 py-3 text-sm text-rose-100">{error}</div>}
       </section>

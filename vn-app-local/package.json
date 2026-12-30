@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test src/lib/npcSimulation/*.test.js src/lib/digitalHuman/*.test.js",
+    "test": "node --test src/lib/*.test.js src/lib/npcSimulation/*.test.js",
     "preview": "vite preview",
     "setup:face": "node scripts/setup-face-model.mjs"
   },
