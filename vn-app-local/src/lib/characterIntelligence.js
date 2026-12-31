@@ -1,7 +1,8 @@
 // Character Intelligence: texto em português → mudanças validadas na receita do Ara.
 // Puro (sem rede): o Ollama é opcional e passa pelo mesmo filtro.
 import { ARA3D_DEFAULTS } from "./avatarCustomization.js";
-import { BODY_REGIONS, CONTROL, CONTROLS, composeModifiers, normalizeShape } from "./faceShape.js";
+import { BODY_REGIONS, CONTROL, CONTROLS, composeModifiers, controlKeys, normalizeShape } from "./faceShape.js";
+import { FOUNDATION, newAraRecipe, seedFace } from "./araFoundation.js";
 
 const L = (entries) => Object.fromEntries(entries.split(" "). map((e) => [e, e]));
 export const ENUMS = {
@@ -16,6 +17,7 @@ export const ENUMS = {
   earrings: "none studs pearl_drops small_hoops big_hoops".split(" "),
 };
 const NUMBERS = { height: "Altura", muscle: "Musculatura", weight: "Peso", age: "Idade", proportions: "Proporções" };
+const ORIGIN = { african: "Ascendência africana", asian: "Ascendência asiática", caucasian: "Ascendência europeia" };
 const COLORS = { hairColor: "Cor do cabelo", beardColor: "Cor da barba", skinTint: "Tom de pele", "color:top": "Cor da parte de cima", "color:jacket": "Cor do casaco", "color:bottom": "Cor da parte de baixo" };
 export const MODIFIERS = Object.fromEntries(CONTROLS.map((c) => [c.id, c.label]));
 const MIN_AGE = .34; // somente adultos
@@ -29,7 +31,7 @@ const AREAS = {
   clothes: /\b(roupas?|vestid\w+|camisa|camiseta|blusa|jaqueta|casaco|paleto|terno|calcas?|saia|shorts?|bermuda|sapatos?|botas?|tenis|sandalias?|saltos?|brincos?|social|casual|esportiv\w+)\b/,
 };
 const areaOf = (field) => field.startsWith("mod:") && BODY_REGIONS.has(CONTROL[field.slice(4)]?.region) ? "body" : field.startsWith("mod:") || ["age", "eyebrows"].includes(field) ? "face" : ["height", "muscle", "weight", "proportions"].includes(field) ? "body"
-  : ["hair", "hairColor"].includes(field) ? "hair" : ["facialHair", "beardColor"].includes(field) ? "beard" : field === "skinTint" ? "skin" : field === "eyes" ? "eyes" : "clothes";
+  : ["hair", "hairColor"].includes(field) ? "hair" : ["facialHair", "beardColor"].includes(field) ? "beard" : ["skinTint", "african", "asian", "caucasian"].includes(field) ? "skin" : field === "eyes" ? "eyes" : "clothes";
 const areasIn = (text) => Object.keys(AREAS).filter((a) => AREAS[a].test(text));
 
 const HAIR_COLORS = [["castanhos? escuros?", "#2a1e16"], ["castanhos? claros?", "#7a5436"], ["castanh\\w+", "#4a2f1f"], ["pret\\w+", "#14100e"], ["loir\\w+|dourad\\w+", "#c9a35f"], ["ruiv\\w+", "#8a3b1c"], ["grisalh\\w+", "#8f8a86"], ["branc\\w+|platinad\\w+", "#e8e4de"], ["azu\\w+", "#2f4f8f"], ["ros\\w+", "#c25a86"], ["rox\\w+", "#5d3a78"], ["verde\\w*", "#3d6b45"], ["vermelh\\w+", "#8e1f22"]];
@@ -161,6 +163,17 @@ export function interpretDescription(text, { modelId = "ara3d-male", params = {}
         : /\b(long\w+|comprid\w+)\b/.test(c) ? "long01" : /\bmedi[oa]\w*\b/.test(c) ? "bob01" : /\bcurt\w+/.test(c) ? (female ? "short04" : "short02") : null;
       if (style) set("hair", style);
     }
+    // Cor de cabelo dita sobre a pessoa ("uma mulher ruiva"), sem a palavra cabelo.
+    const person = !hairSubject && !AREAS.beard.test(c) && c.match(/\b(loir[oa]|ruiv[oa]|grisalh[oa])\b/);
+    if (person) set("hairColor", colorIn(HAIR_COLORS, person[1]));
+    // Ascendência dita sobre a pessoa muda a malha e a textura de pele, não só o tom.
+    const origin = c.match(/\b(?:mulher|homem|garota|rapaz|moca|senhora?|personagem|pessoa)(?: adult[oa]| jovem)? (negr[oa]|asiatic[oa]|japones[a]?|chines[a]?|corean[oa])\b/);
+    if (origin) {
+      const black = origin[1].startsWith("negr");
+      set("african", black ? .9 : .03); set("asian", black ? .02 : .92); set("caucasian", black ? .08 : .05);
+      if (!changes.has("eyes")) set("eyes", "darkbrown");
+      if (!changes.has("hairColor")) set("hairColor", "#14100e");
+    }
     // Olhos
     if (AREAS.eyes.test(c)) { const eye = colorIn(EYE_COLORS, c); if (eye) set("eyes", eye); }
     // Barba
@@ -248,15 +261,15 @@ export function acceptModelAnswer(answer, text, result) {
 }
 
 export const describeChange = ({ field, value }) => {
-  const name = NUMBERS[field] || COLORS[field] || (field.startsWith("mod:") ? MODIFIERS[field.slice(4)] : { hair: "Cabelo", facialHair: "Barba", eyes: "Olhos", eyebrows: "Sobrancelhas", top: "Parte de cima", jacket: "Casaco", bottom: "Parte de baixo", shoes: "Calçado", earrings: "Brincos" }[field]) || field;
+  const name = NUMBERS[field] || ORIGIN[field] || COLORS[field] || (field.startsWith("mod:") ? MODIFIERS[field.slice(4)] : { hair: "Cabelo", facialHair: "Barba", eyes: "Olhos", eyebrows: "Sobrancelhas", top: "Parte de cima", jacket: "Casaco", bottom: "Parte de baixo", shoes: "Calçado", earrings: "Brincos" }[field]) || field;
   return `${name}: ${value?.delta !== undefined ? (value.delta > 0 ? "aumentar" : "diminuir") : value}`;
 };
 
-const faceEdits = (edits, current) => {
+const faceEdits = (edits, current, foundation) => {
   const out = { ...current.base };
   for (const [id, value] of Object.entries(edits)) {
     const control = CONTROL[id];
-    for (const key of control?.keys || [id]) out[key] = Math.round(Math.max(control?.min ?? -1, Math.min(1, value?.delta !== undefined ? (current.seen[key] || 0) + value.delta : value)) * 100) / 100;
+    for (const key of control ? controlKeys(control, foundation) : [id]) out[key] = Math.round(Math.max(control?.min ?? -1, Math.min(1, value?.delta !== undefined ? (current.seen[key] || 0) + value.delta : value)) * 100) / 100;
   }
   return out;
 };
@@ -264,11 +277,11 @@ const faceEdits = (edits, current) => {
 // O Ara substitui TODOS os modifiers do rosto quando recebe algum; por isso
 // os ajustes são somados às feições geradas pela semente (baseModifiers).
 export function mergeFace(ara, edits, baseModifiers) {
-  const current = ara.params.modifiers || baseModifiers;
+  const current = ara.params.modifiers || (ara.foundation === FOUNDATION ? seedFace(ara.faceSeed, ara.params.gender < .5 ? "ara3d-female" : "ara3d-male") : baseModifiers);
   if (!current) return { ...ara, pendingModifiers: { ...ara.pendingModifiers, ...edits } };
   // Um ajuste parte do que está visível e passa a prevalecer sobre o formato base.
   const layer = normalizeShape(ara.shape);
-  const modifiers = faceEdits(edits, { base: current, seen: composeModifiers(current, layer) });
+  const modifiers = faceEdits(edits, { base: current, seen: composeModifiers(current, layer, ara.foundation) }, ara.foundation);
   return { ...ara, ...(layer && { shape: { ...layer, pinned: [...new Set([...layer.pinned, ...Object.keys(edits).filter((id) => CONTROL[id])])] } }),
     pendingModifiers: undefined, params: { ...ara.params, modifiers } };
 }
@@ -278,7 +291,7 @@ export function applyChanges(draft, result, { prompt = "", baseModifiers = null,
   const fresh = result.create || modelId !== draft.modelId;
   const defaults = ARA3D_DEFAULTS[modelId];
   let ara = fresh
-    ? { faceSeed: seed(), preset: defaults.preset, params: { ...defaults.params, name: draft.ara?.params?.name || defaults.params.name, carry: "none", weapon: "none" }, colors: {} }
+    ? newAraRecipe(modelId, defaults, seed(), draft.ara?.params?.name)
     : { ...draft.ara, params: { ...defaults.params, ...draft.ara?.params }, colors: { ...draft.ara?.colors } };
   const edits = {};
   for (const { field, value } of result.changes) {

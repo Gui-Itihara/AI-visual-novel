@@ -13,7 +13,8 @@ import { createResidentialHouse, isHousePositionBlocked } from "@/lib/residentia
 import { createCommercialBuilding } from "@/lib/commercialBuildingBuilder";
 import { createAvatarModel } from "@/lib/avatarModel3d";
 import { createAvatarLocomotion } from "@/lib/avatarLocomotion";
-import { applyCustomization, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization } from "@/lib/avatarCustomization";
+import { playerRecipe } from "@/lib/araFoundation";
+import { ARA3D_DEFAULTS, applyCustomization, generateAra3DAvatar, loadPlayerCustomization, normalizeCustomization } from "@/lib/avatarCustomization";
 import { createCachedAvatarInstance } from "@/lib/avatarModelCache";
 import { createAraRig } from "@/lib/araRig";
 import { finishAraLook } from "@/lib/araLook";
@@ -911,7 +912,7 @@ export default function Mapa() {
           pending = (async () => {
             const appearance = loadPlayerCustomization();
             if (variant === "ara3d-male" || variant === "ara3d-female") {
-              const generated = await generateAra3DAvatar({ ...appearance, modelId: variant }, "Meu avatar");
+              const generated = await generateAra3DAvatar(playerRecipe(appearance, variant, ARA3D_DEFAULTS[variant]), "Meu avatar");
               const model = finishAraLook(generated.scene);
               if (disposed) { generated.dispose();return null; }
               model.traverse((object) => { object.frustumCulled = false; });model.updateMatrixWorld(true);

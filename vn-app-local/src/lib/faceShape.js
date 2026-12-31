@@ -3,7 +3,7 @@
 // implementação e os formatos são próprios. Ver docs/SBOX.md.
 
 const same = (id) => [id];
-const both = (id, suffix) => [id, `${id}:${suffix}`]; // os dois lados do corpo
+const both = (id, suffix) => [id, `${id}:${suffix}`]; // o par antigo, ver controlKeys
 
 export const REGIONS = [
   ["head", "Formato"], ["jaw", "Mandíbula e queixo"], ["cheeks", "Bochechas"], ["eyes", "Olhos e testa"], ["nose", "Nariz"],
@@ -92,7 +92,11 @@ export function normalizeShape(value) {
 }
 
 /** Rosto final = base da receita, puxada para o formato de cada região. Ajustes explícitos (pinned) não mudam. */
-export function composeModifiers(base, value) {
+// Cada ID simples do Ara já move os dois lados; o gêmeo repete o mesmo morph (efeito em dobro).
+// Só receitas antigas (sem foundation) continuam usando os dois.
+export const controlKeys = (c, foundation) => foundation >= 2 ? c.keys.slice(0, 1) : c.keys;
+
+export function composeModifiers(base, value, foundation) {
   const layer = normalizeShape(value);
   if (!layer) return base;
   const out = { ...base };
@@ -100,7 +104,7 @@ export function composeModifiers(base, value) {
     const entry = layer.regions[c.region];
     if (!entry || layer.pinned.includes(c.id)) continue;
     const target = PRESETS[entry.preset].values[c.id] ?? 0;
-    for (const key of c.keys) {
+    for (const key of controlKeys(c, foundation)) {
       const value = round((base[key] || 0) * (1 - entry.amount) + target * entry.amount);
       if (value !== 0 || key in out) out[key] = value;
     }

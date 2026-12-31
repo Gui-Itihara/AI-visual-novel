@@ -12,7 +12,9 @@ import {
 import CharacterAIPanel from "@/components/CharacterAIPanel";
 import MotionTestPanel from "@/components/MotionTestPanel";
 import ShapeEditor from "@/components/ShapeEditor";
-import { composeModifiers, setRegionShape } from "@/lib/faceShape";
+import { setRegionShape } from "@/lib/faceShape";
+import { newAraRecipe, revertRecipe, upgradeRecipe, visibleFace } from "@/lib/araFoundation";
+import { setupStudioLights } from "@/lib/araStudio";
 import { createAraRig } from "@/lib/araRig";
 import { finishAraLook } from "@/lib/araLook";
 import { mergeFace } from "@/lib/characterIntelligence";
@@ -136,18 +138,12 @@ export default function AvatarCustomization() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 0.95;
     renderer.domElement.className = "h-full w-full touch-none";
     host.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#161524");
-    scene.add(new THREE.HemisphereLight(0xe6e5ff, 0x322b3d, 2.1));
-    const keyLight = new THREE.DirectionalLight(0xffebd4, 3.1);
-    keyLight.position.set(-3, 5, 4);
-    scene.add(keyLight);
-    const fill = new THREE.DirectionalLight(0xa9baff, 1.5);
-    fill.position.set(3, 2, -4);
-    scene.add(fill);
+    const disposeLights = setupStudioLights(renderer, scene);
     const floor = new THREE.Mesh(new THREE.CircleGeometry(2.4, 64), new THREE.MeshStandardMaterial({ color: "#282638", roughness: 0.95 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.015;
@@ -219,6 +215,7 @@ export default function AvatarCustomization() {
       mixerRef.current?.stopAllAction();mixerRef.current = null;
       araAvatarRef.current?.dispose();araAvatarRef.current = null;
       disposeModel(scene);
+      disposeLights();
       renderer.dispose();
       renderer.domElement.remove();
       rendererRef.current = null;
@@ -385,7 +382,7 @@ export default function AvatarCustomization() {
   const setPlayerModel = (nextModelId) => {
     const defaults = ARA3D_DEFAULTS[nextModelId];
     if (!defaults) return;
-    setDraft((current) => ({ ...current, modelId: nextModelId, ara: { ...defaults, params: { ...defaults.params, name: draftName || "Novo personagem" }, colors: current.ara?.colors || {} } }));
+    setDraft((current) => ({ ...current, modelId: nextModelId, ara: { ...newAraRecipe(nextModelId, defaults, defaults.faceSeed, draftName || "Novo personagem"), colors: current.ara?.colors || {} } }));
   };
 
   const frameCamera = (mode) => {
@@ -397,8 +394,12 @@ export default function AvatarCustomization() {
     const center = bounds.getCenter(new THREE.Vector3());
     const height = Math.max(0.5, bounds.getSize(new THREE.Vector3()).y);
     const face = mode === "face";
-    const targetY = bounds.min.y + height * (face ? 0.87 : 0.42);
-    const distance = height * (face ? 0.38 : 2.25);
+    // O rosto é enquadrado pelo osso da cabeça; a caixa do corpo erra quando há cabelo, bolsa ou pose.
+    let head = null;
+    if (face) root.traverse((object) => { if (!head && object.isBone && /head$/i.test(object.name)) head = object.getWorldPosition(new THREE.Vector3()); });
+    if (head) { center.x = head.x; center.z = head.z; }
+    const targetY = head ? head.y + height * 0.03 : bounds.min.y + height * (face ? 0.87 : 0.42);
+    const distance = height * (face ? 0.55 : 2.25);
     const direction = mode === "side" ? new THREE.Vector3(1, 0, 0) : mode === "quarter" ? new THREE.Vector3(1, 0, 1).normalize() : new THREE.Vector3(0, 0, 1);
     controls.target.set(center.x, targetY, center.z);
     camera.position.set(center.x + direction.x * distance, targetY + height * (face ? 0.015 : 0.04), center.z + direction.z * distance);
@@ -406,7 +407,7 @@ export default function AvatarCustomization() {
   };
 
   const createCharacter = async () => {
-    const customization = normalizeCustomization({ modelId: "ara3d-male", characterId: "pending", ara: ARA3D_DEFAULTS["ara3d-male"] }, "ara3d-male");
+    const customization = normalizeCustomization({ modelId: "ara3d-male", characterId: "pending", ara: newAraRecipe("ara3d-male", ARA3D_DEFAULTS["ara3d-male"], 1 + Math.floor(Math.random() * 999999), "Novo personagem") }, "ara3d-male");
     try {
       const character = await Character.create({
         name: "Novo personagem",
@@ -497,8 +498,12 @@ export default function AvatarCustomization() {
     };
     if (isAra) {
       const shownModifiers = araParams.modifiers || baseModifiers;
-      const shapeEditor = (body) => <ShapeEditor body={body} values={shownModifiers && composeModifiers(shownModifiers, draft.ara?.shape)} shape={draft.ara?.shape} onControl={updateAraModifier} onShape={updateAraShape} />;
-      if (category === "face") return <div className="space-y-4">{shapeEditor(false)}{araSelect("Sobrancelhas", "eyebrows", ARA_BROWS)}</div>;
+      const shapeEditor = (body) => <ShapeEditor body={body} values={shownModifiers && visibleFace(shownModifiers, draft.ara)} shape={draft.ara?.shape} onControl={updateAraModifier} onShape={updateAraShape} />;
+      const older = draft.ara?.foundation !== 2;
+      const faceVersion = older
+        ? <div className="space-y-2 rounded-xl border border-white/10 p-3 text-xs leading-5 text-white/55"><p>Este personagem usa o rosto antigo, em que vários ajustes valem em dobro. A correção muda um pouco as feições e pode ser desfeita.</p><button type="button" disabled={!shownModifiers} onClick={() => setDraft((current) => ({ ...current, ara: upgradeRecipe(current.ara, baseModifiers) }))} className="rounded-full bg-fuchsia-200 px-3 py-1.5 text-slate-950 disabled:opacity-40">Corrigir o rosto</button></div>
+        : draft.ara.previous && <button type="button" onClick={() => setDraft((current) => ({ ...current, ara: revertRecipe(current.ara) }))} className="rounded-full bg-white/10 px-3 py-1.5 text-xs text-white/70">Voltar ao rosto antigo</button>;
+      if (category === "face") return <div className="space-y-4">{faceVersion}{shapeEditor(false)}{araSelect("Sobrancelhas", "eyebrows", ARA_BROWS)}</div>;
       if (category === "skin") return <div className="space-y-3">{araSelect("Olhos", "eyes", ARA_EYES)}{araSelect("Textura de pele", "skin", ["auto", "young_african_female", "young_african_male", "young_asian_female", "young_asian_male", "young_caucasian_female", "young_caucasian_male", "middleage_african_female", "middleage_african_male", "middleage_asian_female", "middleage_asian_male", "middleage_caucasian_female", "middleage_caucasian_male"])}{araColor("Tom da pele", araParams.skinTint === "#ffffff" ? "#c99473" : araParams.skinTint, (value) => updateAraParam("skinTint", value))}</div>;
       if (category === "hair") return <div className="space-y-3">{araSelect("Penteado 3D", "hair", ARA_HAIR)}{araSelect("Barba / bigode", "facialHair", ARA_BEARDS)}{araColor("Cor do cabelo", araParams.hairTint, (value) => { updateAraParam("hairTint", value); updateAraParam("hairColor", value); })}{araColor("Cor da barba", araParams.beardColor, (value) => updateAraParam("beardColor", value))}</div>;
       if (category === "body") return <div className="space-y-4"><p className="text-xs leading-5 text-white/45">Proporções reconstruídas pelo gerador Ara, sem escalonar os eixos do modelo.</p>{araSlider("Altura", araParams.height ?? 0.5, (value) => updateAraParam("height", Number(value)))}{araSlider("Musculatura", araParams.muscle ?? 0.5, (value) => updateAraParam("muscle", Number(value)))}{araSlider("Massa corporal", araParams.weight ?? 0.5, (value) => updateAraParam("weight", Number(value)))}{araSlider("Proporções", araParams.proportions ?? 0.5, (value) => updateAraParam("proportions", Number(value)))}{araSlider("Largura do tronco", araParams.modifiers?.["torso/torso-scale-horiz"] ?? 0, (value) => updateAraModifier("torso/torso-scale-horiz", value), -1, 1)}{araSlider("Volume do peitoral", araParams.modifiers?.["torso/torso-muscle-pectoral"] ?? 0, (value) => updateAraModifier("torso/torso-muscle-pectoral", value), -1, 1)}{araSlider("Largura dos ombros", araParams.modifiers?.["armslegs/upperarm-shoulder-muscle"] ?? 0, (value) => updateAraModifier("armslegs/upperarm-shoulder-muscle", value), -1, 1)}{shapeEditor(true)}</div>;
@@ -518,8 +523,8 @@ export default function AvatarCustomization() {
       <div className="text-center"><p className="text-[10px] uppercase tracking-[0.3em] text-fuchsia-200/45">Estúdio de personagens</p><h1 className="text-sm font-medium">Personalizar aparência</h1></div>
       <div className="flex gap-2">{selectedCharacter?.custom_character && <><button onClick={duplicateCharacter} className="rounded-full border border-white/15 px-3 py-2 text-xs text-white/65 hover:bg-white/5" title="Duplicar personagem"><Copy className="h-3.5 w-3.5"/></button><button onClick={deleteCharacter} className="rounded-full border border-rose-200/20 px-3 py-2 text-xs text-rose-100/75 hover:bg-rose-950/50" title="Excluir personagem"><Trash2 className="h-3.5 w-3.5"/></button></>}<button onClick={cancel} className="rounded-full border border-white/15 px-4 py-2 text-xs text-white/65 hover:bg-white/5">Descartar</button><button disabled={saving || loadingModel} onClick={save} className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-slate-900 disabled:opacity-40"><Save className="h-3.5 w-3.5"/>{saving ? "Salvando…" : "Salvar"}</button></div>
     </header>
-    <main className="grid min-h-[calc(100vh-4rem)] grid-cols-1 lg:grid-cols-[245px_minmax(350px,1fr)_340px]">
-      <aside className="border-b border-white/10 bg-[#0d0c16] p-4 lg:border-b-0 lg:border-r lg:p-5">
+    <main className="grid min-h-[calc(100vh-4rem)] grid-cols-1 lg:h-[calc(100vh-4rem)] lg:grid-rows-1 lg:grid-cols-[245px_minmax(350px,1fr)_340px]">
+      <aside className="border-b border-white/10 bg-[#0d0c16] p-4 lg:border-b-0 lg:border-r lg:p-5 lg:min-h-0 lg:overflow-y-auto">
         <div className="mb-4 flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-white/40"><Users className="h-3.5 w-3.5"/>Personagens</div>
         <button type="button" onClick={createCharacter} className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-fuchsia-200 px-3 py-3 text-sm font-semibold text-slate-950 hover:bg-fuchsia-100"><Plus className="h-4 w-4"/>Criar personagem</button>
         <button onClick={() => setSelectedKey("player")} className={`mb-2 flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left ${isPlayer ? "border-fuchsia-200/40 bg-fuchsia-200/10" : "border-white/8 bg-white/[0.025] hover:bg-white/[0.06]"}`}><span className="grid h-9 w-9 place-items-center rounded-lg bg-fuchsia-200/10 text-fuchsia-100"><UserRound className="h-4 w-4"/></span><span><span className="block text-sm">Meu avatar</span><span className="block text-[11px] text-white/40">Perfil do jogador</span></span></button>
@@ -537,7 +542,7 @@ export default function AvatarCustomization() {
         {loadingModel && <div className="absolute inset-0 grid place-items-center bg-[#11101b]/65 backdrop-blur-sm"><div className="flex items-center gap-3 rounded-full border border-white/10 bg-black/30 px-5 py-3 text-sm text-white/75"><LoaderCircle className="h-4 w-4 animate-spin"/>Gerando personagem Ara 3D…</div></div>}
         {error && <div role="alert" className="absolute bottom-16 left-1/2 max-w-[85%] -translate-x-1/2 rounded-xl border border-rose-200/20 bg-rose-950/75 px-4 py-3 text-sm text-rose-100">{error}</div>}
       </section>
-      <aside className="border-t border-white/10 bg-[#0d0c16] p-4 lg:border-l lg:border-t-0 lg:p-5">
+      <aside className="border-t border-white/10 bg-[#0d0c16] p-4 lg:border-l lg:border-t-0 lg:p-5 lg:min-h-0 lg:overflow-y-auto">
         <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-white/[0.035] p-1">{[["manual", "Manual"], ["ai", "Criar com IA"]].map(([id, label]) => <button key={id} aria-pressed={mode === id} onClick={() => setMode(id)} className={`rounded-lg py-2 text-xs ${mode === id ? "bg-fuchsia-200 text-slate-950" : "text-white/60"}`}>{label}</button>)}</div>
         {mode === "ai" && <CharacterAIPanel key={selectedKey} draft={{ ...draft, modelId }} setDraft={setDraft} busy={loadingModel} baseModifiers={baseModifiers} />}
         <div className={mode === "ai" ? "hidden" : ""}><div className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.035] p-1">{CATEGORIES.map((item) => <button key={item.id} onClick={() => setCategory(item.id)} className={`rounded-lg px-1.5 py-2 text-[10px] ${category === item.id ? "bg-white/10 text-white" : "text-white/40 hover:text-white/75"}`}>{item.label}</button>)}</div>

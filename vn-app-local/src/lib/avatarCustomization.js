@@ -1,4 +1,5 @@
-import { composeModifiers, normalizeShape } from "./faceShape.js";
+import { normalizeShape } from "./faceShape.js";
+import { FOUNDATION, seedFace, visibleFace } from "./araFoundation.js";
 
 export const PLAYER_KEY = "vn_player_avatar_customization_v1";
 
@@ -58,7 +59,8 @@ export function ara3dInput(value, name) {
   const defaults = ARA3D_DEFAULTS[modelId];
   const params = { ...defaults.params, ...(value?.ara?.params || {}), name: name || value?.ara?.params?.name || defaults.params.name };
   // O formato base só vale sobre um rosto já materializado na receita.
-  if (value?.ara?.shape && params.modifiers) params.modifiers = composeModifiers(params.modifiers, value.ara.shape);
+  if (value?.ara?.foundation === FOUNDATION) params.modifiers ||= seedFace(value.ara.faceSeed ?? defaults.faceSeed, modelId);
+  if (value?.ara?.shape && params.modifiers) params.modifiers = visibleFace(params.modifiers, value.ara);
   return { preset: defaults.preset, newFace: Number(value?.ara?.faceSeed) || defaults.faceSeed, params };
 }
 
@@ -94,6 +96,8 @@ export function normalizeCustomization(value, fallbackModel = "production") {
     faceSeed: Number.isInteger(Number(source.ara?.faceSeed)) ? Math.min(1000000000, Math.max(0, Number(source.ara.faceSeed))) : araDefaults.faceSeed,
     params: { ...araDefaults.params, ...(source.ara?.params && typeof source.ara.params === "object" ? source.ara.params : {}) },
     colors: source.ara?.colors && typeof source.ara.colors === "object" ? { ...source.ara.colors } : {},
+    ...(source.ara?.foundation === FOUNDATION && { foundation: FOUNDATION }),
+    ...(source.ara?.previous && { previous: source.ara.previous }),
     ...(normalizeShape(source.ara?.shape) && { shape: normalizeShape(source.ara.shape) }),
     ...(source.ara?.pendingModifiers && { pendingModifiers: source.ara.pendingModifiers }),
   } : null;

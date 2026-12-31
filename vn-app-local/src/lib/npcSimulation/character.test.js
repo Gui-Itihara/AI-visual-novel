@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ARA3D_DEFAULTS, normalizeCustomization } from "../avatarCustomization.js";
-import { acceptModelAnswer, applyChanges, interpretDescription, mergeFace, undoChange } from "../characterIntelligence.js";
+import { acceptModelAnswer, applyChanges, interpretDescription, undoChange } from "../characterIntelligence.js";
 
 const get = (r) => Object.fromEntries(r.changes.map((c) => [c.field, c.value]));
 const start = () => normalizeCustomization({ modelId: "ara3d-male", ara: ARA3D_DEFAULTS["ara3d-male"] });
@@ -19,7 +19,8 @@ test("criação pela descrição do exemplo", () => {
 test("edições são incrementais e preservam o resto", () => {
   const base = { "nose/nose-hump": .4 };
   let d = say(start(), "Crie uma mulher alta com cabelos longos");
-  d = { ...d, ara: mergeFace(d.ara, d.ara.pendingModifiers || {}, base) };
+  assert.equal(d.ara.pendingModifiers, undefined, "o rosto novo já nasce na receita");
+  d.ara.params.modifiers = { ...base };
   const before = structuredClone(d.ara);
   d = say(d, "Deixe o cabelo mais curto.", base);
   assert.equal(d.ara.faceSeed, 7);

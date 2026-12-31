@@ -19,8 +19,8 @@ test("o pedido de exemplo vira morphs reais de rosto e anatomia", () => {
   assert.ok(f.muscle > .6 && f["mod:torso/torso-vshape"] > 0);
   assert.equal(f.height, undefined);
   const next = applyChanges(saved(), result, { seed: () => 7 });
-  const merged = mergeFace(next.ara, next.ara.pendingModifiers, {});
-  assert.equal(merged.params.modifiers["eyes/eye-height2"], merged.params.modifiers["eyes/eye-height2:decr|incr"]);
+  assert.ok(next.ara.params.modifiers["eyes/eye-height2"] < .1);
+  assert.equal(next.ara.params.modifiers["eyes/eye-height2:decr|incr"], undefined, "um morph só por controle");
 });
 
 test("adjetivo de um traço não vira altura, musculatura nem largura do rosto", () => {
@@ -69,7 +69,7 @@ test("ajuste explícito parte do valor visível e prevalece sobre o formato", ()
   assert.ok(ara3dInput({ ...draft, ara }).params.modifiers["mouth/mouth-scale-horiz"] > 0);
 });
 
-test("formato inválido é descartado e controles bilaterais mudam os dois lados", () => {
+test("formato inválido é descartado e receita antiga mantém o par de IDs", () => {
   assert.equal(normalizeShape({ regions: { nose: { preset: "x", amount: 1 }, torso: { preset: "soft", amount: 1 } } }), null);
   assert.equal(CONTROL["eyes/eye-scale"].keys.length, 2);
   const out = composeModifiers({}, setRegionShape(null, "eyes", "heart"));
