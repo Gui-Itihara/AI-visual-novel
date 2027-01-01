@@ -1,5 +1,6 @@
 import { normalizeShape } from "./faceShape.js";
 import { FOUNDATION, seedFace, visibleFace } from "./araFoundation.js";
+import { BLENDER_MESH, loadBlenderData, swapToBlender, usesBlenderMesh } from "./blenderHuman.js";
 
 export const PLAYER_KEY = "vn_player_avatar_customization_v1";
 
@@ -64,11 +65,19 @@ export function ara3dInput(value, name) {
   return { preset: defaults.preset, newFace: Number(value?.ara?.faceSeed) || defaults.faceSeed, params };
 }
 
-export async function generateAra3DAvatar(value, name, onProgress) {
+export async function generateAra3DAvatar(value, name, onProgress, { lod = 1 } = {}) {
   const { createCharacter } = await import("ara3d");
   const input = ara3dInput(value, name);
   const colors = value?.ara?.colors || {};
-  return createCharacter(input, { animations: ["idle", "walk", "run"], detail: "medium", colors, onProgress });
+  const options = { animations: ["idle", "walk", "run"], detail: "medium", colors, onProgress };
+  if (!usesBlenderMesh(value)) return createCharacter(input, options);
+  // Malha nova: o Ara gera só esqueleto, clipes e cabelo; roupa e acessórios dele não vestem este corpo.
+  const bare = { ...input, params: { ...input.params, outfit: "none", shoes: "none", hat: "none", earrings: "none", facialHair: "none", carry: "none", weapon: "none", accessories: [] } };
+  const [data, generated] = await Promise.all([loadBlenderData(value.modelId), createCharacter(bare, { ...options, colors: {} })]);
+  const release = swapToBlender(generated.scene, data, { params: input.params, colors, lod });
+  const dispose = generated.dispose.bind(generated);
+  generated.dispose = () => { release(); dispose(); };
+  return generated;
 }
 
 export function normalizeCustomization(value, fallbackModel = "production") {
@@ -98,6 +107,7 @@ export function normalizeCustomization(value, fallbackModel = "production") {
     colors: source.ara?.colors && typeof source.ara.colors === "object" ? { ...source.ara.colors } : {},
     ...(source.ara?.foundation === FOUNDATION && { foundation: FOUNDATION }),
     ...(source.ara?.previous && { previous: source.ara.previous }),
+    ...(source.ara?.mesh === BLENDER_MESH && { mesh: BLENDER_MESH }),
     ...(normalizeShape(source.ara?.shape) && { shape: normalizeShape(source.ara.shape) }),
     ...(source.ara?.pendingModifiers && { pendingModifiers: source.ara.pendingModifiers }),
   } : null;

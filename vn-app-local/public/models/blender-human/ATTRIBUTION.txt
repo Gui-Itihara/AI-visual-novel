@@ -1,0 +1,7 @@
+male.bin e female.bin
+- Geometria: "Human Base Meshes" 1.4.1, Blender Studio e comunidade (corpos realistas e olhos de Dan Ulrich). CC0 1.0.
+- Tabela de juntas e pesos de pele: pacote form3d-basemeshes 0.1.1, (c) 2026 NodeAgentc, Inc. Apache-2.0.
+  https://github.com/nodemode-dev/formai-binaries/releases/tag/form3d-basemeshes-0.1.1
+- Alterado aqui: nível 1 de subdivisão, pesos reagrupados nos ossos do Ara (4 por vértice), formato binário próprio
+  (tools/avatar/export_blender_human.py).
+Este projeto não é endossado pela Blender Foundation, pelo Blender Studio nem pela NodeAgentc.

@@ -291,7 +291,7 @@ export function applyChanges(draft, result, { prompt = "", baseModifiers = null,
   const fresh = result.create || modelId !== draft.modelId;
   const defaults = ARA3D_DEFAULTS[modelId];
   let ara = fresh
-    ? newAraRecipe(modelId, defaults, seed(), draft.ara?.params?.name)
+    ? { ...newAraRecipe(modelId, defaults, seed(), draft.ara?.params?.name), ...(draft.ara?.mesh && { mesh: draft.ara.mesh }) }
     : { ...draft.ara, params: { ...defaults.params, ...draft.ara?.params }, colors: { ...draft.ara?.colors } };
   const edits = {};
   for (const { field, value } of result.changes) {

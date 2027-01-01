@@ -912,7 +912,7 @@ export default function Mapa() {
           pending = (async () => {
             const appearance = loadPlayerCustomization();
             if (variant === "ara3d-male" || variant === "ara3d-female") {
-              const generated = await generateAra3DAvatar(playerRecipe(appearance, variant, ARA3D_DEFAULTS[variant]), "Meu avatar");
+              const generated = await generateAra3DAvatar(playerRecipe(appearance, variant, ARA3D_DEFAULTS[variant]), "Meu avatar", undefined, { lod: 0 });
               const model = finishAraLook(generated.scene);
               if (disposed) { generated.dispose();return null; }
               model.traverse((object) => { object.frustumCulled = false; });model.updateMatrixWorld(true);
