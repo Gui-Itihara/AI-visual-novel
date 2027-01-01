@@ -1,0 +1,381 @@
+diff --git a/.gitignore b/.gitignore
+index f495706..ae29600 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -8,3 +8,6 @@ vn-app-local/public/models/experimental/einar-baked-experimental.glb
+ vn-app-local/test-musetalk.wav
+ vn-app-local/voice-server/test-kokoro.wav
+ .scratch-analysis/
++
++# Assets da Facepunch convertidos localmente: nunca versionar
++vn-app-local/public/models/local-human/
+diff --git a/vn-app-local/src/App.jsx b/vn-app-local/src/App.jsx
+index b450b50..d62485d 100644
+--- a/vn-app-local/src/App.jsx
++++ b/vn-app-local/src/App.jsx
+@@ -9,6 +9,7 @@ import Avatar3DTest from '@/pages/Avatar3DTest';
+ import Mapa from '@/pages/Mapa';
+ import AvatarPreview from '@/pages/AvatarPreview';
+ 
++const HumanLab = lazy(() => import('@/pages/HumanLab'));
+ const Laboratorio = lazy(() => import('@/pages/Laboratorio'));
+ const AvatarCustomization = lazy(() => import('@/pages/AvatarCustomization'));
+ 
+@@ -25,6 +26,7 @@ function App() {
+         <Route path="/laboratorio" element={<Suspense fallback={null}><Laboratorio /></Suspense>} />
+         <Route path="/avatar-preview" element={<AvatarPreview />} />
+         <Route path="/personalizar" element={<Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-[#090811] text-sm text-white/60">Carregando estúdio de personagens…</div>}><AvatarCustomization /></Suspense>} />
++        <Route path="/human-lab" element={<Suspense fallback={null}><HumanLab /></Suspense>} />
+         <Route path="*" element={<PageNotFound />} />
+       </Routes>
+     </Router>
+diff --git a/vn-app-local/src/lib/humanLab.js b/vn-app-local/src/lib/humanLab.js
+new file mode 100644
+index 0000000..83fd063
+--- /dev/null
++++ b/vn-app-local/src/lib/humanLab.js
+@@ -0,0 +1,36 @@
++import * as THREE from "three";
++
++export const HEIGHT = 1.75;
++// [azimute em graus, altura do alvo, distancia]
++export const VIEWS = { frontal: [0, 1.6, 1.3], "tres-quartos": [40, 1.6, 1.3], perfil: [90, 1.6, 1.3], corpo: [0, 0.9, 4.6] };
++
++export function cameraFor(view) {
++  const [degrees, y, distance] = VIEWS[view];
++  const a = THREE.MathUtils.degToRad(degrees);
++  return { target: new THREE.Vector3(0, y, 0), position: new THREE.Vector3(Math.sin(a) * distance, y, Math.cos(a) * distance) };
++}
++
++/** Envolve o modelo num grupo com os pes em y=0, centrado e com HEIGHT de altura. */
++export function fitToHeight(model) {
++  model.updateMatrixWorld(true);
++  const box = new THREE.Box3().setFromObject(model, true);
++  const scale = HEIGHT / (box.max.y - box.min.y);
++  const centre = box.getCenter(new THREE.Vector3());
++  const group = new THREE.Group();
++  group.add(model);
++  group.scale.setScalar(scale);
++  group.position.set(-centre.x * scale, -box.min.y * scale, -centre.z * scale);
++  return group;
++}
++
++export function modelStats(model) {
++  let triangles = 0;
++  const morphs = new Set(), bones = new Set();
++  model.traverse((o) => {
++    if (o.isBone) bones.add(o.name);
++    if (!o.isMesh) return;
++    triangles += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
++    Object.keys(o.morphTargetDictionary || {}).forEach((n) => morphs.add(n));
++  });
++  return { triangles: Math.round(triangles), bones: bones.size, boneNames: [...bones], morphs: [...morphs] };
++}
+diff --git a/vn-app-local/src/lib/humanLab.test.js b/vn-app-local/src/lib/humanLab.test.js
+new file mode 100644
+index 0000000..f750a56
+--- /dev/null
++++ b/vn-app-local/src/lib/humanLab.test.js
+@@ -0,0 +1,17 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import * as THREE from "three";
++import { HEIGHT, cameraFor, fitToHeight, modelStats } from "./humanLab.js";
++
++test("normaliza altura e apoia os pes no chao", () => {
++  const mesh = new THREE.Mesh(new THREE.BoxGeometry(20, 72, 10));
++  mesh.position.set(5, 36, 0);
++  const box = new THREE.Box3().setFromObject(fitToHeight(mesh));
++  assert.ok(Math.abs(box.min.y) < 1e-6 && Math.abs(box.max.y - HEIGHT) < 1e-6);
++  assert.ok(Math.abs(box.getCenter(new THREE.Vector3()).x) < 1e-6);
++});
++
++test("cameras e contagem", () => {
++  assert.ok(cameraFor("perfil").position.x > 1);
++  assert.equal(modelStats(new THREE.Mesh(new THREE.BoxGeometry())).triangles, 12);
++});
+diff --git a/vn-app-local/src/pages/HumanLab.jsx b/vn-app-local/src/pages/HumanLab.jsx
+new file mode 100644
+index 0000000..e5351ff
+--- /dev/null
++++ b/vn-app-local/src/pages/HumanLab.jsx
+@@ -0,0 +1,161 @@
++// Bancada isolada: Ara atual x Human do s&box (GLB local, fora do git).
++import React, { useEffect, useRef, useState } from "react";
++import * as THREE from "three";
++import { OrbitControls } from "three/addons/controls/OrbitControls.js";
++import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
++import { setupStudioLights } from "@/lib/araStudio";
++import { ARA3D_DEFAULTS, generateAra3DAvatar, normalizeCustomization } from "@/lib/avatarCustomization";
++import { playerRecipe } from "@/lib/araFoundation";
++import { finishAraLook } from "@/lib/araLook";
++import { HEIGHT, VIEWS, fitToHeight, cameraFor, modelStats } from "@/lib/humanLab";
++
++const MODELS = { "ara-male": "Ara masculino", "human-male": "Human masculino", "ara-female": "Ara feminino", "human-female": "Human feminino" };
++
++async function load(id) {
++  const [kind, sex] = id.split("-");
++  if (kind === "ara") {
++    const modelId = `ara3d-${sex}`;
++    const recipe = playerRecipe(normalizeCustomization({ modelId }), modelId, ARA3D_DEFAULTS[modelId]);
++    const ara = await generateAra3DAvatar(recipe, "Bancada");
++    return { scene: finishAraLook(ara.scene), animations: ara.animations, dispose: () => ara.dispose() };
++  }
++  const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/local-human/${sex}.glb`);
++  const dispose = () => gltf.scene.traverse((o) => {
++    o.geometry?.dispose();
++    o.skeleton?.dispose();
++    [o.material].flat().filter(Boolean).forEach((m) => { Object.values(m).forEach((v) => v?.isTexture && v.dispose()); m.dispose(); });
++  });
++  return { scene: gltf.scene, animations: gltf.animations, dispose };
++}
++
++export default function HumanLab() {
++  const host = useRef(null), three = useRef(null), current = useRef(null);
++  const [id, setId] = useState("human-male");
++  const [view, setView] = useState("frontal");
++  const [info, setInfo] = useState(null);
++  const [status, setStatus] = useState("");
++  const [bone, setBone] = useState("");
++  const [angle, setAngle] = useState(0);
++  const [skeleton, setSkeleton] = useState(false);
++
++  useEffect(() => {
++    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
++    renderer.setPixelRatio(1);
++    renderer.toneMapping = THREE.ACESFilmicToneMapping;
++    renderer.toneMappingExposure = 0.95;
++    host.current.appendChild(renderer.domElement);
++    const scene = new THREE.Scene();
++    scene.background = new THREE.Color("#161524");
++    const disposeLights = setupStudioLights(renderer, scene);
++    const camera = new THREE.PerspectiveCamera(24, 1, 0.05, 50);
++    const controls = new OrbitControls(camera, renderer.domElement);
++    const resize = () => {
++      const { clientWidth: w, clientHeight: h } = host.current;
++      renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
++    };
++    const observer = new ResizeObserver(resize);
++    observer.observe(host.current);
++    const clock = new THREE.Clock();
++    let frame, frames = 0, since = performance.now();
++    const tick = () => {
++      current.current?.mixer?.update(clock.getDelta());
++      controls.update(); renderer.render(scene, camera);
++      if (++frames === 60) {
++        const now = performance.now();
++        setStatus(`${Math.round(60000 / (now - since))} fps, ${renderer.info.render.calls} draw calls, ${renderer.info.memory.textures} texturas`);
++        frames = 0; since = now;
++      }
++      frame = requestAnimationFrame(tick);
++    };
++    renderer.domElement.style.cssText = "width:100%;height:100%;touch-action:none";
++    three.current = { renderer, scene, camera, controls };
++    tick();
++    return () => { cancelAnimationFrame(frame); observer.disconnect(); controls.dispose(); disposeLights(); renderer.dispose(); renderer.domElement.remove(); };
++  }, []);
++
++  useEffect(() => {
++    let live = true, mounted = null;
++    const start = performance.now();
++    setInfo(null); setBone(""); setAngle(0);
++    load(id).then((model) => {
++      if (!live) return model.dispose();
++      const group = fitToHeight(model.scene);
++      three.current.scene.add(group);
++      const helper = new THREE.SkeletonHelper(model.scene);
++      helper.visible = false;
++      three.current.scene.add(helper);
++      mounted = current.current = { ...model, group, helper, mixer: new THREE.AnimationMixer(model.scene), rest: new Map() };
++      setInfo({ ...modelStats(model.scene), ms: Math.round(performance.now() - start), clips: model.animations.map((c) => c.name) });
++    }).catch((error) => live && setInfo({ error: error.message }));
++    return () => {
++      live = false;
++      if (!mounted) return;
++      mounted.mixer.stopAllAction();
++      three.current?.scene.remove(mounted.group, mounted.helper);
++      mounted.helper.dispose(); mounted.dispose(); current.current = null;
++    };
++  }, [id]);
++
++  useEffect(() => {
++    const { camera, controls } = three.current;
++    const { position, target } = cameraFor(view);
++    camera.position.copy(position); controls.target.copy(target); controls.update();
++  }, [view]);
++
++  useEffect(() => { if (current.current) current.current.helper.visible = skeleton; }, [skeleton, info]);
++
++  const rotate = (name, degrees) => {
++    const model = current.current, node = model?.scene.getObjectByName(name);
++    setBone(name); setAngle(degrees);
++    model?.rest.forEach((q, n) => n.quaternion.copy(q));
++    if (!node) return;
++    if (!model.rest.has(node)) model.rest.set(node, node.quaternion.clone());
++    node.rotateX(THREE.MathUtils.degToRad(degrees));
++  };
++  const play = (name) => {
++    const { mixer, animations } = current.current;
++    mixer.stopAllAction();
++    const clip = animations.find((c) => c.name === name);
++    if (clip) mixer.clipAction(clip).play();
++  };
++  const morph = (name, value) => current.current.scene.traverse((o) => {
++    const i = o.morphTargetDictionary?.[name];
++    if (i !== undefined) o.morphTargetInfluences[i] = value;
++  });
++  const capture = () => {
++    const link = document.createElement("a");
++    link.href = three.current.renderer.domElement.toDataURL("image/png");
++    link.download = `three-${id}-${view}.png`;
++    link.click();
++  };
++  const button = (active) => `rounded px-3 py-1 border ${active ? "bg-violet-300 text-black" : "border-white/20"}`;
++
++  return (
++    <main className="fixed inset-0 flex flex-col md:flex-row bg-[#0f0e1a] text-white text-sm">
++      <div ref={host} className="min-h-0 min-w-0 flex-1" />
++      <aside className="max-h-[45vh] overflow-y-auto p-4 space-y-3 md:max-h-none md:w-80">
++        <h1 className="text-lg">Bancada Human</h1>
++        <div className="flex flex-wrap gap-2">{Object.entries(MODELS).map(([key, label]) => <button key={key} className={button(key === id)} onClick={() => setId(key)}>{label}</button>)}</div>
++        <div className="flex flex-wrap gap-2">{Object.keys(VIEWS).map((key) => <button key={key} className={button(key === view)} onClick={() => setView(key)}>{key}</button>)}</div>
++        <button className={button(false)} onClick={capture}>Salvar captura</button>
++        {!info && <p>Carregando…</p>}
++        {info?.error && <p role="alert">Não carregou: {info.error}. Para os Human, rode antes tools/human/export_human.py.</p>}
++        {info && !info.error && <>
++          <p>{info.triangles} triângulos, {info.bones} ossos, {info.morphs.length} morphs, carga {info.ms} ms. Altura exibida: {HEIGHT} m.</p>
++          <p>{status}</p>
++          <label className="block"><input type="checkbox" checked={skeleton} onChange={(e) => setSkeleton(e.target.checked)} /> Mostrar esqueleto</label>
++          <label className="block">Girar osso
++            <select className="w-full bg-black" value={bone} onChange={(e) => rotate(e.target.value, angle)}>
++              <option value="">nenhum</option>{info.boneNames.map((n) => <option key={n}>{n}</option>)}
++            </select>
++            <input className="w-full" type="range" min="-60" max="60" value={angle} onChange={(e) => rotate(bone, +e.target.value)} />
++          </label>
++          {info.clips.length > 0 && <label className="block">Animação
++            <select className="w-full bg-black" onChange={(e) => play(e.target.value)}><option value="">repouso</option>{info.clips.map((n) => <option key={n}>{n}</option>)}</select>
++          </label>}
++          {info.morphs.map((n) => <label key={`${id}-${n}`} className="block">{n}<input className="w-full" type="range" min="0" max="1" step="0.05" defaultValue="0" onChange={(e) => morph(n, +e.target.value)} /></label>)}
++        </>}
++      </aside>
++    </main>
++  );
++}
+diff --git a/vn-app-local/tools/human/export_human.py b/vn-app-local/tools/human/export_human.py
+new file mode 100644
+index 0000000..81eb86c
+--- /dev/null
++++ b/vn-app-local/tools/human/export_human.py
+@@ -0,0 +1,112 @@
++"""Converte os FBX Human da SUA instalacao do s&box em GLB local (nunca versionar).
++blender -b --factory-startup -P tools/human/export_human.py -- [--sbox PASTA]"""
++import bpy, json, math, re, sys
++from pathlib import Path
++from mathutils import Vector
++
++REL = Path("addons/citizen/Assets/models/citizen_human")
++args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
++roots = [Path(args[args.index("--sbox") + 1])] if "--sbox" in args else []
++libs = [Path(f"{d}:/{p}") for d in "CDEF" for p in ("Program Files (x86)/Steam", "Steam", "SteamLibrary")]
++libs += [Path.home() / ".steam/steam", Path.home() / ".local/share/Steam"]
++for lib in list(libs):
++    vdf = lib / "steamapps/libraryfolders.vdf"
++    if vdf.is_file():
++        libs += [Path(p.replace("\\\\", "/")) for p in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(errors="ignore"))]
++roots += [lib / "steamapps/common/sbox" for lib in libs]
++root = next((r for r in roots if (r / REL).is_dir()), None)
++if not root:
++    sys.exit("s&box nao encontrado. Use --sbox PASTA_DA_INSTALACAO. Procurei:\n" + "\n".join(map(str, roots)))
++
++out = Path(__file__).resolve().parents[2] / "public/models/local-human"
++out.mkdir(parents=True, exist_ok=True)
++vmats = {p.stem.lower(): p for p in (root / "addons/citizen/Assets").rglob("*.vmat")}
++report = {"source": str(root / REL), "files": sorted(p.name for p in (root / REL).iterdir()), "models": {}}
++vmdl = root / REL / "human.vmdl"
++report["vmdl_remaps"] = re.findall(r'from\s*=\s*"([^"]+)"\s*to\s*=\s*"([^"]+)"', vmdl.read_text(errors="ignore")) if vmdl.is_file() else []
++remap = {Path(a).stem.lower(): Path(b).stem.lower() for a, b in report["vmdl_remaps"]}
++
++def texture(vmat, key):
++    found = re.search(rf'"?{key}"?\s+"([^"]+)"', vmat.read_text(errors="ignore"))
++    if not found:
++        return None
++    for base in (root / "addons/citizen/Assets", root / "core"):
++        if (base / found[1]).is_file() and not found[1].endswith("_c"):
++            return base / found[1]
++
++def wire(mat, notes):
++    name = re.sub(r"\.\d+$", "", Path(mat.name).stem.lower())
++    vmat = vmats.get(remap.get(name, name))
++    entry = notes[mat.name] = {"vmat": vmat.name if vmat else None, "wired": []}
++    if not vmat:
++        return
++    mat.use_nodes = True
++    tree = mat.node_tree
++    bsdf = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
++    for key, socket in (("TextureColor", "Base Color"), ("TextureNormal", "Normal")):
++        file = texture(vmat, key)
++        if not bsdf or not file:
++            continue
++        node = tree.nodes.new("ShaderNodeTexImage")
++        node.image = bpy.data.images.load(str(file), check_existing=True)
++        source = node.outputs["Color"]
++        if socket == "Normal":
++            node.image.colorspace_settings.name = "Non-Color"
++            normal = tree.nodes.new("ShaderNodeNormalMap")
++            tree.links.new(source, normal.inputs["Color"])
++            source = normal.outputs["Normal"]
++        tree.links.new(source, bsdf.inputs[socket])
++        entry["wired"].append(key)
++
++def render(meshes, sex):
++    pts = [m.matrix_world @ Vector(c) for m in meshes for c in m.bound_box]
++    low, high = min(p.z for p in pts), max(p.z for p in pts)
++    h = high - low
++    scene = bpy.context.scene
++    scene.render.engine = "CYCLES"
++    scene.cycles.samples = 24
++    scene.render.resolution_x, scene.render.resolution_y = 640, 800
++    scene.world = bpy.data.worlds.new("w")
++    scene.world.color = (0.09, 0.085, 0.14)
++    for angle, power in ((-35, 3.0), (55, 1.0), (150, 2.0)):
++        sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
++        sun.data.energy = power
++        sun.rotation_euler = (math.radians(60), 0, math.radians(angle))
++        scene.collection.objects.link(sun)
++    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
++    cam.data.lens = 85
++    scene.collection.objects.link(cam)
++    scene.camera = cam
++    for view, angle, body in (("frontal", 0, False), ("tres-quartos", 40, False), ("perfil", 90, False), ("corpo", 0, True)):
++        target = Vector((0, 0, low + h * (0.5 if body else 0.9)))
++        dist = h * (2.9 if body else 0.85)
++        a = math.radians(angle)
++        cam.location = target + Vector((math.sin(a) * dist, -math.cos(a) * dist, 0))
++        cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
++        scene.render.filepath = str(out / f"blender-{sex}-{view}.png")
++        bpy.ops.render.render(write_still=True)
++    return round(h, 3)
++
++for sex in ("male", "female"):
++    fbx = root / REL / f"citizen_human_{sex}_REF.fbx"
++    if not fbx.is_file():
++        report["models"][sex] = {"missing": str(fbx)}
++        continue
++    bpy.ops.wm.read_factory_settings(use_empty=True)
++    bpy.ops.import_scene.fbx(filepath=str(fbx))
++    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
++    materials = {}
++    for mat in bpy.data.materials:
++        wire(mat, materials)
++    bpy.ops.export_scene.gltf(filepath=str(out / f"{sex}.glb"), export_format="GLB",
++        export_skins=True, export_morph=True, export_animations=True)
++    report["models"][sex] = {
++        "meshes": {m.name: {"vertices": len(m.data.vertices), "polygons": len(m.data.polygons), "uvs": len(m.data.uv_layers),
++            "shape_keys": [k.name for k in m.data.shape_keys.key_blocks] if m.data.shape_keys else [],
++            "max_influences": max((len(v.groups) for v in m.data.vertices), default=0)} for m in meshes},
++        "bones": [b.name for a in bpy.data.armatures for b in a.bones],
++        "materials": materials, "glb_bytes": (out / f"{sex}.glb").stat().st_size,
++    }
++    report["models"][sex]["height"] = render(meshes, sex)
++(out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
++print("Pronto:", out)
