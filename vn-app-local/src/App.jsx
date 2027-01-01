@@ -10,6 +10,7 @@ import Mapa from '@/pages/Mapa';
 import AvatarPreview from '@/pages/AvatarPreview';
 
 const HumanLab = lazy(() => import('@/pages/HumanLab'));
+const ModelLab = import.meta.env.DEV ? lazy(() => import('@/pages/ModelLab')) : null;
 const Laboratorio = lazy(() => import('@/pages/Laboratorio'));
 const AvatarCustomization = lazy(() => import('@/pages/AvatarCustomization'));
 
@@ -26,6 +27,7 @@ function App() {
         <Route path="/laboratorio" element={<Suspense fallback={null}><Laboratorio /></Suspense>} />
         <Route path="/avatar-preview" element={<AvatarPreview />} />
         <Route path="/personalizar" element={<Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-[#090811] text-sm text-white/60">Carregando estúdio de personagens…</div>}><AvatarCustomization /></Suspense>} />
+        {ModelLab && <Route path="/lab-modelos" element={<Suspense fallback={null}><ModelLab /></Suspense>} />}
         <Route path="/human-lab" element={<Suspense fallback={null}><HumanLab /></Suspense>} />
         <Route path="*" element={<PageNotFound />} />
       </Routes>
